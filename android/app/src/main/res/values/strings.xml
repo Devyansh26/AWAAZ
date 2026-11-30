@@ -1,3 +1,15 @@
 <resources>
     <string name="app_name">Awaaz</string>
+    <string name="app_tagline">An advanced, voice-first AI companion that operates your smartphone apps and executes complex multi-step workflows through natural, hands-free conversation.</string>
+
+    <string name="accessibility_service_label">Awaaz</string>
+    <string name="accessibility_service_summary">Lets Awaaz read the screen and tap for you</string>
+    <string name="accessibility_service_description">Awaaz is a voice-first AI companion. Turning this on lets Awaaz read what is on screen and perform taps, typing and scrolling on your behalf, so it can carry out spoken multi-step tasks across your apps. Awaaz never reads password fields, and every irreversible action (sending, booking, paying) waits for your confirmation.</string>
+
+    <string name="notification_channel_agent_name">Awaaz agent</string>
+    <string name="notification_channel_agent_description">Shown while Awaaz is listening or carrying out a task</string>
+    <string name="notification_agent_title">Awaaz is running</string>
+    <string name="notification_agent_listening">Listening…</string>
+    <string name="notification_agent_working">Working on your task…</string>
+    <string name="notification_action_stop">Stop</string>
 </resources>

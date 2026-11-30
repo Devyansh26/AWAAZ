@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Awaaz needs the full set of capabilities below to act as a phone operator:
+    canRetrieveWindowContent   - read the UI tree to build a ScreenSnapshot
+    canPerformGestures         - tapXY / swipe / scroll fallbacks
+    canTakeScreenshot          - vision fallback for canvas-rendered apps (API 30+)
+    flagRequestFilterKeyEvents - double Volume-Down trigger
+    flagRetrieveInteractiveWindows - read the active window even with overlays present
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/accessibility_service_description"
+    android:summary="@string/accessibility_service_summary"
+    android:accessibilityEventTypes="typeAllMask"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagReportViewIds|flagRequestFilterKeyEvents|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagRequestEnhancedWebAccessibility"
+    android:canRequestFilterKeyEvents="true"
+    android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
+    android:canTakeScreenshot="true"
+    android:notificationTimeout="50" />
