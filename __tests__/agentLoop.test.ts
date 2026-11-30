@@ -180,7 +180,11 @@ describe('staging and confirmation', () => {
 
   it('sends nothing when there is no confirmation handler at all', async () => {
     const bridge = new FakeNativeBridge();
-    bridge.screens = [{ nodes: ORDINARY_SCREEN }];
+    bridge.screens = [
+      {
+        nodes: [...ORDINARY_SCREEN, node(9, { text: 'Send', clickable: true })],
+      },
+    ];
     const { loop } = build(stagingScript, { bridge });
 
     const result = await loop.run('text rahul');

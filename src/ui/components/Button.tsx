@@ -6,7 +6,7 @@ import {
   Text,
   type ViewStyle,
 } from 'react-native';
-import { colors, radius, spacing, typography } from '../theme';
+import { colors, radius, spacing, touchTarget, typography } from '../theme';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
@@ -32,6 +32,7 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ disabled: inert, busy }}
       disabled={inert}
       onPress={onPress}
@@ -44,21 +45,24 @@ export function Button({
       ]}
     >
       {busy ? (
-        <ActivityIndicator color={colors.text} size="small" />
+        <ActivityIndicator color={INK[variant]} size="small" />
       ) : (
-        <Text
-          style={[styles.label, variant === 'ghost' ? styles.labelGhost : null]}
-        >
-          {label}
-        </Text>
+        <Text style={[styles.label, { color: INK[variant] }]}>{label}</Text>
       )}
     </Pressable>
   );
 }
 
+const INK: Record<ButtonVariant, string> = {
+  primary: colors.onAccent,
+  secondary: colors.text,
+  ghost: colors.accentText,
+  danger: colors.onDanger,
+};
+
 const styles = StyleSheet.create({
   base: {
-    minHeight: 44,
+    minHeight: touchTarget,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderRadius: radius.md,
@@ -73,10 +77,7 @@ const styles = StyleSheet.create({
   },
   label: {
     ...typography.subtitle,
-    color: colors.text,
-  },
-  labelGhost: {
-    color: colors.accent,
+    textAlign: 'center',
   },
 });
 
@@ -84,9 +85,9 @@ const variantStyles: Record<ButtonVariant, ViewStyle> = {
   primary: { backgroundColor: colors.accent },
   secondary: {
     backgroundColor: colors.surfaceRaised,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    borderWidth: 1.5,
+    borderColor: colors.outline,
   },
   ghost: { backgroundColor: 'transparent' },
-  danger: { backgroundColor: colors.danger },
+  danger: { backgroundColor: colors.dangerSurface },
 };

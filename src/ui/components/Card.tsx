@@ -18,7 +18,11 @@ export function Card({
 }: CardProps): React.JSX.Element {
   return (
     <View style={[styles.card, style]}>
-      {title ? <Text style={styles.title}>{title}</Text> : null}
+      {title ? (
+        <Text accessibilityRole="header" style={styles.title}>
+          {title}
+        </Text>
+      ) : null}
       {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
       {children}
     </View>
@@ -29,10 +33,10 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.lg,
-    gap: spacing.sm,
+    gap: spacing.md,
   },
   title: {
     ...typography.subtitle,
@@ -41,6 +45,5 @@ const styles = StyleSheet.create({
   subtitle: {
     ...typography.small,
     color: colors.textMuted,
-    lineHeight: 17,
   },
 });

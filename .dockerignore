@@ -1,0 +1,12 @@
+# Only the build scripts are sent to Docker; the source is mounted at run time. Starting from
+# nothing means no new file, secret or otherwise, can enter an image by accident.
+*
+!docker
+!docker/**
+.env
+.env.*
+**/.env
+**/local.properties
+**/*.keystore
+node_modules
+dist

@@ -11,7 +11,6 @@ import { useStatusStore } from './data/statusStore';
 import { RootNavigator } from './ui/navigation';
 import { colors, spacing, typography } from './ui/theme';
 import { useStatusSync } from './ui/useStatusSync';
-import { useTriggerListener } from './ui/useTriggerListener';
 
 /**
  * Awaaz's React root.
@@ -23,7 +22,6 @@ import { useTriggerListener } from './ui/useTriggerListener';
  */
 export default function App(): React.JSX.Element {
   useStatusSync();
-  useTriggerListener();
   const status = useStatusStore(state => state.status);
   const error = useStatusStore(state => state.error);
 

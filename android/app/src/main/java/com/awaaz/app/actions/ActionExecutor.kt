@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import com.awaaz.app.actions.ActionResult.ErrorType
+import com.awaaz.app.overlay.OverlayController
 import com.awaaz.app.screen.AccessibilityNodeSource
 import com.awaaz.app.screen.Bounds
 import com.awaaz.app.screen.SnapshotBuilder
@@ -19,8 +20,11 @@ import com.awaaz.app.screen.UiTreeReader
 import com.awaaz.app.service.AwaazAccessibilityService
 import com.awaaz.app.util.AwaazLog
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -38,9 +42,6 @@ import kotlinx.coroutines.withTimeoutOrNull
  *    accessibility API route fails, a gesture or the clipboard usually works.
  */
 object ActionExecutor {
-
-  /** How long to wait for an app to settle after a launch. */
-  private const val LAUNCH_SETTLE_MS = 1200L
 
   /** Gesture timings that feel like a person rather than a machine. */
   private const val TAP_DURATION_MS = 60L
@@ -87,9 +88,7 @@ object ActionExecutor {
     return try {
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
       context.startActivity(intent)
-      // Give the app a moment to draw; the agent's next snapshot should show it, not the
-      // screen it came from.
-      waitForUiChange(LAUNCH_SETTLE_MS)
+      // The agent waits for the app itself, by watching which one is in front.
       ActionResult.ok(
           "Opened ${match.label}.",
           mapOf("packageName" to match.packageName, "label" to match.label),
@@ -271,7 +270,7 @@ object ActionExecutor {
         AwaazAccessibilityService.instance.value
             ?: return noService()
     val root =
-        service.rootInActiveWindow
+        service.appRoot()
             ?: return ActionResult.fail(ErrorType.NODE_DETACHED, "No window to scroll.")
 
     val scrollable = findLargestScrollable(root, service.screenBounds())
@@ -343,7 +342,11 @@ object ActionExecutor {
         GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
             .build()
-    return withTimeoutOrNull(durationMs + 2_000L) {
+    val overlay = OverlayController.get(service)
+    withContext(Dispatchers.Main) { overlay.setTouchable(false) }
+    // The window change has to reach the input dispatcher before the gesture does.
+    delay(50L)
+    val landed = withTimeoutOrNull(durationMs + 2_000L) {
       suspendCancellableCoroutine { continuation ->
         val callback =
             object : AccessibilityService.GestureResultCallback() {
@@ -360,6 +363,8 @@ object ActionExecutor {
         }
       }
     } ?: false
+    withContext(Dispatchers.Main) { overlay.setTouchable(true) }
+    return landed
   }
 
   // --- Global actions -----------------------------------------------------------
@@ -397,6 +402,28 @@ object ActionExecutor {
       settle()
     }
     return changed
+  }
+
+  /**
+   * Waits for the result of something done at [sinceMs], then for the screen to go quiet.
+   *
+   * Returns at once when the change has already come and gone. Waiting for a *new* change
+   * there, as [waitForUiChange] does, costs its full timeout on every settled screen.
+   */
+  suspend fun awaitSettled(sinceMs: Long, changeMs: Long, quietMs: Long, maxMs: Long) {
+    if (AwaazAccessibilityService.lastUiChangeAtMs <= sinceMs) {
+      withTimeoutOrNull(changeMs) {
+        AwaazAccessibilityService.uiChanges.first { it > sinceMs }
+      } ?: return
+    }
+    withTimeoutOrNull(maxMs) {
+      while (true) {
+        val quietFor =
+            System.currentTimeMillis() - AwaazAccessibilityService.lastUiChangeAtMs
+        if (quietFor >= quietMs) return@withTimeoutOrNull
+        delay(quietMs - quietFor)
+      }
+    }
   }
 
   /** Waits for a short quiet period after the last observed change. */

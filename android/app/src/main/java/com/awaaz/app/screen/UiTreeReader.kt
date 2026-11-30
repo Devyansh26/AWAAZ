@@ -56,7 +56,7 @@ object UiTreeReader {
     }
 
     val snapshotId = nextSnapshotId.getAndIncrement()
-    val root = service.rootInActiveWindow
+    val root = service.appRoot()
     if (root == null) {
       releaseHandles()
       return Outcome.Success(emptySnapshot(snapshotId))

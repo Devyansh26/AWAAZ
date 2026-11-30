@@ -32,14 +32,26 @@ object AwaazEventBus {
   /** The recogniser is listening. */
   const val EVENT_STT_READY = "awaaz:sttReady"
 
-  /** Microphone level, for the listening bubble. */
-  const val EVENT_STT_LEVEL = "awaaz:sttLevel"
+  /** Microphone audio, base64 PCM, for engines that stream it themselves. */
+  const val EVENT_AUDIO_CHUNK = "awaaz:audioChunk"
+
+  /** The microphone stream could not be opened. */
+  const val EVENT_AUDIO_ERROR = "awaaz:audioError"
+
+  /** A sentence became audible; carries how long after it was asked for. */
+  const val EVENT_TTS_START = "awaaz:ttsStart"
+
+  /** A button on the in-call card. */
+  const val EVENT_CALL_BUTTON = "awaaz:callButton"
 
   /** The user stopped speaking; a final result should follow. */
   const val EVENT_STT_END = "awaaz:sttEnd"
 
   /** Live transcript while the user is still speaking. */
   const val EVENT_STT_PARTIAL = "awaaz:sttPartial"
+
+  /** The recogniser is confident which language it is hearing. */
+  const val EVENT_STT_LANGUAGE = "awaaz:sttLanguage"
 
   /** The finished transcript. */
   const val EVENT_STT_FINAL = "awaaz:sttFinal"

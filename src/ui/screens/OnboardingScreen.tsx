@@ -1,5 +1,7 @@
+import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback } from 'react';
 import {
+  AccessibilityInfo,
   Linking,
   PermissionsAndroid,
   ScrollView,
@@ -7,10 +9,14 @@ import {
   Text,
   View,
 } from 'react-native';
+import { deviceLanguage } from '../../agent/language';
+import { voiceFor } from '../../agent/messages';
 import { useStatusStore } from '../../data/statusStore';
 import { AwaazNative } from '../../native/AwaazNative';
 import type { SettingsKind } from '../../native/types';
 import { logger } from '../../util/logger';
+import { nextStep, spokenStep } from '../onboardingSteps';
+import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { ChecklistRow, type RowState } from '../components/ChecklistRow';
 import { colors, spacing, typography } from '../theme';
@@ -59,6 +65,49 @@ export function OnboardingScreen(): React.JSX.Element {
     [refresh],
   );
 
+  const step = nextStep(status);
+  const language = deviceLanguage();
+  const instruction = spokenStep(step, language);
+
+  const speakStep = useCallback(() => {
+    void AccessibilityInfo.isScreenReaderEnabled().then(screenReader => {
+      // Two voices at once are unintelligible, so TalkBack speaks when it is on.
+      if (screenReader) {
+        AccessibilityInfo.announceForAccessibility(instruction);
+      } else {
+        AwaazNative.speak(instruction, voiceFor(instruction, language)).catch(
+          () => undefined,
+        );
+      }
+    });
+  }, [instruction, language]);
+
+  // Speaks on arrival and again whenever a grant moves the walkthrough on.
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setTimeout(speakStep, 800);
+      return () => {
+        clearTimeout(timer);
+        AwaazNative.stopSpeaking().catch(() => undefined);
+      };
+    }, [speakStep]),
+  );
+
+  const doStep = (): void => {
+    switch (step) {
+      case 'microphone':
+        void requestRuntimePermission('android.permission.RECORD_AUDIO');
+        break;
+      case 'notifications':
+        void requestRuntimePermission('android.permission.POST_NOTIFICATIONS');
+        break;
+      case 'done':
+        break;
+      default:
+        void openSettings(step);
+    }
+  };
+
   const rowState = (
     granted: boolean | undefined,
     optional = false,
@@ -82,13 +131,27 @@ export function OnboardingScreen(): React.JSX.Element {
       keyboardShouldPersistTaps="handled"
     >
       <View style={styles.header}>
-        <Text style={styles.wordmark}>Awaaz</Text>
+        <Text accessibilityRole="header" style={styles.wordmark}>
+          Awaaz
+        </Text>
         <Text style={styles.tagline}>
           An advanced, voice-first AI companion that operates your smartphone
           apps and executes complex multi-step workflows through natural,
           hands-free conversation.
         </Text>
       </View>
+
+      <Card>
+        <Text style={styles.instruction}>{instruction}</Text>
+        {step !== 'done' ? (
+          <Button label={STEP_BUTTON[step]} onPress={doStep} />
+        ) : null}
+        <Button
+          label="Repeat / फिर से सुनिए"
+          variant="secondary"
+          onPress={speakStep}
+        />
+      </Card>
 
       {error ? (
         <Card style={styles.errorCard}>
@@ -198,7 +261,19 @@ export function OnboardingScreen(): React.JSX.Element {
   );
 }
 
+const STEP_BUTTON = {
+  accessibility: 'Open accessibility settings',
+  microphone: 'Allow microphone',
+  overlay: 'Allow display over other apps',
+  notifications: 'Allow notifications',
+  battery: 'Allow battery use',
+} as const;
+
 const styles = StyleSheet.create({
+  instruction: {
+    ...typography.title,
+    color: colors.text,
+  },
   screen: {
     flex: 1,
     backgroundColor: colors.background,
@@ -219,7 +294,6 @@ const styles = StyleSheet.create({
   tagline: {
     ...typography.body,
     color: colors.textMuted,
-    lineHeight: 20,
   },
   errorCard: {
     borderColor: colors.danger,
@@ -235,7 +309,9 @@ const styles = StyleSheet.create({
   },
   link: {
     ...typography.subtitle,
-    color: colors.accent,
+    color: colors.accentText,
+    minHeight: 48,
+    textAlignVertical: 'center',
     textAlign: 'center',
     paddingVertical: spacing.sm,
   },

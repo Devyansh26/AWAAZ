@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AccessibilityInfo,
+  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -7,19 +9,26 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { AzureLlmClient } from '../../agent/AzureLlmClient';
+import {
+  AzureLlmClient,
+  type ConnectionReport,
+} from '../../agent/AzureLlmClient';
+import { messagesFor } from '../../agent/messages';
 import { applyTriggerSettings } from '../../agent/triggerListener';
 import {
   AZURE_API_KEY_SECRET,
-  SUPPORTED_STT_LOCALES,
+  requiresApiKey,
+  VEXYL_API_KEY_SECRET,
   type RunMode,
   type SttEngineKind,
 } from '../../data/AgentConfig';
 import { useSettingsStore } from '../../data/settingsStore';
-import { AwaazNative, nativeErrorMessage } from '../../native/AwaazNative';
+import { vexylProtocol } from '../../stt/vexyl/protocol';
+import type { VoiceLanguages } from '../../native/types';
+import { AwaazNative } from '../../native/AwaazNative';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
-import { colors, radius, spacing, typography } from '../theme';
+import { colors, radius, spacing, touchTarget, typography } from '../theme';
 
 /**
  * Everything the user can change.
@@ -36,8 +45,8 @@ export function SettingsScreen(): React.JSX.Element {
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [hasKey, setHasKey] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<string | null>(null);
-  const [testOk, setTestOk] = useState(false);
+  const [report, setReport] = useState<ConnectionReport | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     void AwaazNative.hasSecret(AZURE_API_KEY_SECRET).then(setHasKey);
@@ -51,31 +60,41 @@ export function SettingsScreen(): React.JSX.Element {
     await AwaazNative.setSecret(AZURE_API_KEY_SECRET, key);
     setApiKeyDraft('');
     setHasKey(true);
-    setTestResult(null);
+    setReport(null);
+    setProblem(null);
+    AccessibilityInfo.announceForAccessibility('Key saved');
   }, [apiKeyDraft]);
 
   const clearKey = useCallback(async () => {
     await AwaazNative.deleteSecret(AZURE_API_KEY_SECRET);
     setHasKey(false);
-    setTestResult(null);
+    setReport(null);
   }, []);
 
   /**
-   * Checks reachability, auth and tool calling in one round trip — a deployment that
-   * answers chat but refuses tools looks healthy right up until the first real run.
+   * Reports reachability, tool calling and vision separately — a deployment that answers
+   * chat but refuses tools looks healthy right up until the first real run.
    */
   const testConnection = useCallback(async () => {
     setTesting(true);
-    setTestResult(null);
+    setReport(null);
+    setProblem(null);
     try {
       const key = await AwaazNative.getSecret(AZURE_API_KEY_SECRET);
       const client = new AzureLlmClient(settings, key);
+      if (!key && requiresApiKey(settings)) {
+        setProblem(messagesFor('hinglish').noKey);
+        return;
+      }
       const result = await client.testConnection();
-      setTestOk(true);
-      setTestResult(result.detail);
-    } catch (error) {
-      setTestOk(false);
-      setTestResult(nativeErrorMessage(error));
+      setReport(result);
+      AccessibilityInfo.announceForAccessibility(
+        reportLines(result)
+          .map(line => line.text)
+          .join('. '),
+      );
+    } catch {
+      setProblem(messagesFor('hinglish').errors.other);
     } finally {
       setTesting(false);
     }
@@ -120,6 +139,7 @@ export function SettingsScreen(): React.JSX.Element {
         }
       >
         <TextInput
+          accessibilityLabel="Azure API key"
           value={apiKeyDraft}
           onChangeText={setApiKeyDraft}
           placeholder={
@@ -159,8 +179,17 @@ export function SettingsScreen(): React.JSX.Element {
             void testConnection();
           }}
         />
-        {testResult ? (
-          <Text style={testOk ? styles.ok : styles.error}>{testResult}</Text>
+        {report
+          ? reportLines(report).map(line => (
+              <Text key={line.text} style={line.ok ? styles.ok : styles.error}>
+                {line.text}
+              </Text>
+            ))
+          : null}
+        {problem ? (
+          <Text accessibilityLiveRegion="assertive" style={styles.error}>
+            {problem}
+          </Text>
         ) : null}
       </Card>
 
@@ -169,33 +198,56 @@ export function SettingsScreen(): React.JSX.Element {
           label="Speech recognition"
           value={settings.sttEngine}
           options={[
-            { value: 'android', label: 'On device (free)' },
-            { value: 'cloud', label: 'Azure (better Hinglish)' },
+            { value: 'android', label: 'Android' },
+            { value: 'vexyl', label: 'Vexyl (streaming)' },
           ]}
           onChange={sttEngine =>
             update({ sttEngine: sttEngine as SttEngineKind })
           }
         />
-        <Choice
-          label="Language"
-          value={settings.sttLocale}
-          options={SUPPORTED_STT_LOCALES.map(locale => ({
-            value: locale.code,
-            label: locale.label,
-          }))}
-          onChange={sttLocale => update({ sttLocale })}
-        />
+        {settings.sttEngine === 'vexyl' ? (
+          <>
+            <Field
+              label="Vexyl server"
+              value={settings.vexylUrl}
+              onChange={vexylUrl => update({ vexylUrl })}
+              placeholder="ws://127.0.0.1:8091"
+            />
+            {vexylProtocol.url(settings.vexylUrl) === null ? (
+              <Text accessibilityLiveRegion="polite" style={styles.warn}>
+                Use wss:// for a server on the internet. ws:// is only for this
+                phone or your own network.
+              </Text>
+            ) : null}
+            <SecretField label="Vexyl API key" secret={VEXYL_API_KEY_SECRET} />
+            <Text style={styles.note}>
+              Your voice is sent to this server while Awaaz listens. The key is
+              only needed if the server asks for one. If it cannot be reached,
+              Android is used.
+            </Text>
+          </>
+        ) : null}
+        <Text style={styles.note}>
+          Speak in any language. Awaaz works out which, every time, and answers
+          in it.
+        </Text>
         <Toggle
           label="Speak replies"
           value={settings.ttsEnabled}
           onChange={ttsEnabled => update({ ttsEnabled })}
         />
         <Toggle
-          label="Prefer Bluetooth mic"
-          value={settings.preferBluetoothMic}
-          onChange={preferBluetoothMic => update({ preferBluetoothMic })}
+          label="Listen for “ruko” while working"
+          value={settings.voiceStop}
+          onChange={voiceStop => update({ voiceStop })}
         />
+        <Text style={styles.note}>
+          Keeps the microphone open during a voice run so you can stop it by
+          speaking. It may briefly lower music or video.
+        </Text>
       </Card>
+
+      <VoiceLanguagesCard />
 
       <Card title="Trigger">
         <Toggle
@@ -263,6 +315,7 @@ export function SettingsScreen(): React.JSX.Element {
         subtitle="Awaaz refuses to operate these, whatever a plan says. One package per line."
       >
         <TextInput
+          accessibilityLabel="Blocked apps, one package per line"
           value={settings.blockedPackages.join('\n')}
           onChangeText={text =>
             update({
@@ -282,6 +335,124 @@ export function SettingsScreen(): React.JSX.Element {
   );
 }
 
+function reportLines(
+  report: ConnectionReport,
+): { ok: boolean; text: string }[] {
+  return (
+    [
+      ['Reachability', report.reachability],
+      ['Tool calling', report.tools],
+      ['Vision', report.vision],
+    ] as const
+  ).map(([name, result]) => ({
+    ok: result.ok,
+    text: `${name}: ${result.ok ? 'OK' : 'Failed'}. ${result.detail}`,
+  }));
+}
+
+/** What this phone's speech services say they can do. Nothing here is a choice. */
+function VoiceLanguagesCard(): React.JSX.Element {
+  const [languages, setLanguages] = useState<VoiceLanguages | null>(null);
+  const [busy, setBusy] = useState(false);
+  const line = (found: readonly string[] | null): string =>
+    found === null
+      ? 'not reported'
+      : found.filter(tag => /-IN$/.test(tag)).join(', ') || 'none for India';
+
+  return (
+    <Card title="Languages on this phone">
+      <Button
+        label="Check languages"
+        variant="secondary"
+        busy={busy}
+        onPress={() => {
+          setBusy(true);
+          AwaazNative.voiceLanguages()
+            .then(found => {
+              setLanguages(found);
+              AccessibilityInfo.announceForAccessibility('Checked');
+            })
+            .catch(() => undefined)
+            .finally(() => setBusy(false));
+        }}
+      />
+      {languages ? (
+        <>
+          <Text style={styles.note}>
+            Heard offline: {line(languages.heardOffline)}
+          </Text>
+          <Text style={styles.note}>
+            Heard online: {line(languages.heardOnline)}
+          </Text>
+          <Text style={styles.note}>Spoken: {line(languages.spoken)}</Text>
+        </>
+      ) : null}
+    </Card>
+  );
+}
+
+/** A key that goes straight into the Keystore and is never shown again. */
+function SecretField({
+  label,
+  secret,
+}: {
+  readonly label: string;
+  readonly secret: string;
+}): React.JSX.Element {
+  const [draft, setDraft] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    AwaazNative.hasSecret(secret)
+      .then(setSaved)
+      .catch(() => undefined);
+  }, [secret]);
+
+  const save = async (): Promise<void> => {
+    await AwaazNative.setSecret(secret, draft.trim());
+    setDraft('');
+    setSaved(true);
+    AccessibilityInfo.announceForAccessibility('Key saved');
+  };
+
+  return (
+    <View style={styles.field}>
+      <TextInput
+        accessibilityLabel={label}
+        value={draft}
+        onChangeText={setDraft}
+        placeholder={saved ? 'A key is saved. Enter a new one' : label}
+        placeholderTextColor={colors.textFaint}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        style={styles.input}
+      />
+      <Button
+        label={saved ? `Replace ${label}` : `Save ${label}`}
+        variant="secondary"
+        disabled={draft.trim().length === 0}
+        onPress={() => {
+          save().catch(() =>
+            AccessibilityInfo.announceForAccessibility('Key not saved'),
+          );
+        }}
+      />
+      {saved ? (
+        <Button
+          label={`Remove ${label}`}
+          variant="secondary"
+          onPress={() => {
+            AwaazNative.deleteSecret(secret)
+              .then(() => setSaved(false))
+              .catch(() => undefined);
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 function Field({
   label,
   value,
@@ -295,8 +466,11 @@ function Field({
 }): React.JSX.Element {
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+      <Text importantForAccessibility="no" style={styles.label}>
+        {label}
+      </Text>
       <TextInput
+        accessibilityLabel={label}
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
@@ -321,8 +495,11 @@ function NumberField({
   const [draft, setDraft] = useState(String(value));
   return (
     <View style={styles.row}>
-      <Text style={styles.label}>{label}</Text>
+      <Text importantForAccessibility="no" style={styles.label}>
+        {label}
+      </Text>
       <TextInput
+        accessibilityLabel={label}
         value={draft}
         onChangeText={setDraft}
         onBlur={() => {
@@ -351,11 +528,15 @@ function Toggle({
 }): React.JSX.Element {
   return (
     <View style={styles.row}>
-      <Text style={styles.label}>{label}</Text>
+      <Text importantForAccessibility="no" style={styles.label}>
+        {label}
+      </Text>
       <Switch
+        accessibilityLabel={label}
+        style={styles.switch}
         value={value}
         onValueChange={onChange}
-        trackColor={{ true: colors.accent, false: colors.border }}
+        trackColor={{ true: colors.accent, false: colors.outline }}
         thumbColor={colors.text}
       />
     </View>
@@ -380,14 +561,19 @@ function Choice({
         {options.map(option => {
           const selected = option.value === value;
           return (
-            <Text
+            <Pressable
               key={option.value}
-              accessibilityRole="button"
+              accessibilityRole="radio"
+              accessibilityLabel={`${label}: ${option.label}`}
+              accessibilityState={{ checked: selected }}
               onPress={() => onChange(option.value)}
               style={[styles.chip, selected ? styles.chipSelected : null]}
             >
-              {option.label}
-            </Text>
+              <Text style={selected ? styles.chipTextOn : styles.chipText}>
+                {selected ? '✓ ' : ''}
+                {option.label}
+              </Text>
+            </Pressable>
           );
         })}
       </View>
@@ -408,6 +594,9 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   label: { ...typography.small, color: colors.textMuted, flexShrink: 1 },
   input: {
+    minHeight: touchTarget,
+    borderWidth: 1,
+    borderColor: colors.outline,
     ...typography.body,
     color: colors.text,
     backgroundColor: colors.surfaceRaised,
@@ -417,23 +606,26 @@ const styles = StyleSheet.create({
   },
   numberInput: { minWidth: 90, textAlign: 'center' },
   multiline: { minHeight: 140, textAlignVertical: 'top' },
-  note: { ...typography.small, color: colors.textFaint, lineHeight: 17 },
-  ok: { ...typography.small, color: colors.success, lineHeight: 17 },
-  error: { ...typography.small, color: colors.danger, lineHeight: 17 },
+  note: { ...typography.small, color: colors.textFaint },
+  switch: { minHeight: 48, minWidth: 56 },
+  chipText: { ...typography.small, color: colors.textMuted },
+  chipTextOn: { ...typography.small, color: colors.text },
+  warn: { ...typography.small, color: colors.warning },
+  ok: { ...typography.small, color: colors.success },
+  error: { ...typography.small, color: colors.danger },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   chip: {
-    ...typography.small,
-    color: colors.textMuted,
+    minHeight: touchTarget,
+    justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.outline,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     overflow: 'hidden',
   },
   chipSelected: {
-    color: colors.text,
-    borderColor: colors.accent,
+    borderColor: colors.accentText,
     backgroundColor: colors.accentSoft,
   },
 });

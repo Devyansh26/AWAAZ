@@ -81,6 +81,17 @@ class DoublePressDetectorTest {
   }
 
   @Test
+  fun `a slow triple still stops, because the window is between presses`() {
+    val (detector, clock) = detector(windowMs = 400)
+
+    detector.onPress()
+    clock.advance(350)
+    assertEquals(Gesture.DOUBLE, detector.onPress())
+    clock.advance(350)
+    assertEquals(Gesture.TRIPLE, detector.onPress())
+  }
+
+  @Test
   fun `a triple clears the state so the next press starts fresh`() {
     val (detector, clock) = detector()
 

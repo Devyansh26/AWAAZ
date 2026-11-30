@@ -12,7 +12,7 @@ import { AwaazNative, nativeErrorMessage } from '../../native/AwaazNative';
 import type { ScreenSnapshot, UiNode } from '../../native/types';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
-import { colors, radius, spacing, typography } from '../theme';
+import { colors, radius, spacing, touchTarget, typography } from '../theme';
 
 /**
  * The window into what Awaaz actually sees.
@@ -111,6 +111,7 @@ export function DebugScreen(): React.JSX.Element {
         <View style={styles.row}>
           <Text style={styles.label}>Delay (seconds)</Text>
           <TextInput
+            accessibilityLabel="Delay in seconds"
             value={delaySeconds}
             onChangeText={setDelaySeconds}
             keyboardType="number-pad"
@@ -155,11 +156,15 @@ export function DebugScreen(): React.JSX.Element {
               </Text>
             ) : null}
             <View style={styles.row}>
-              <Text style={styles.label}>Raw JSON</Text>
+              <Text importantForAccessibility="no" style={styles.label}>
+                Raw JSON
+              </Text>
               <Switch
+                accessibilityLabel="Raw JSON"
+                style={styles.toggle}
                 value={rawJson}
                 onValueChange={setRawJson}
-                trackColor={{ true: colors.accent, false: colors.border }}
+                trackColor={{ true: colors.accent, false: colors.outline }}
                 thumbColor={colors.text}
               />
             </View>
@@ -254,6 +259,7 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   flex: { flex: 1 },
+  toggle: { minHeight: touchTarget, minWidth: touchTarget },
   label: { ...typography.small, color: colors.textFaint },
   value: {
     ...typography.small,
@@ -263,6 +269,7 @@ const styles = StyleSheet.create({
   },
   input: {
     ...typography.body,
+    minHeight: touchTarget,
     color: colors.text,
     backgroundColor: colors.surfaceRaised,
     borderRadius: radius.sm,
@@ -271,9 +278,9 @@ const styles = StyleSheet.create({
     minWidth: 72,
     textAlign: 'center',
   },
-  note: { ...typography.small, color: colors.textMuted, lineHeight: 17 },
-  warn: { ...typography.small, color: colors.warning, lineHeight: 17 },
-  error: { ...typography.small, color: colors.danger, lineHeight: 17 },
+  note: { ...typography.small, color: colors.textMuted },
+  warn: { ...typography.small, color: colors.warning },
+  error: { ...typography.small, color: colors.danger },
   jsonScroll: {
     backgroundColor: colors.surfaceRaised,
     borderRadius: radius.sm,
@@ -287,7 +294,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   nodeHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  nodeId: { ...typography.small, color: colors.accent, fontWeight: '700' },
+  nodeId: { ...typography.small, color: colors.secondary, fontWeight: '700' },
   nodeClass: { ...typography.small, color: colors.textMuted, flex: 1 },
   nodeParent: { ...typography.small, color: colors.textFaint },
   nodeText: { ...typography.body, color: colors.text },

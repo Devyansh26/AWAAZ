@@ -39,6 +39,8 @@ const subGoal = (overrides: Partial<SubGoal> = {}): SubGoal => ({
   targetApp: '',
   dependsOn: [],
   sensitive: false,
+  kind: 'other',
+  expect: [],
   ...overrides,
 });
 

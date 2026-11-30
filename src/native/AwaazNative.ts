@@ -2,6 +2,7 @@ import NativeAwaaz from './specs/NativeAwaaz';
 import type {
   ActionResult,
   AgentTaskPayload,
+  CallAction,
   NativeBridge,
   NativeErrorCode,
   NativeStatus,
@@ -10,6 +11,9 @@ import type {
   ScrollDirection,
   SettingsKind,
   SnapshotOptions,
+  SystemControl,
+  VoiceLanguages,
+  VoiceSupport,
 } from './types';
 
 /**
@@ -99,6 +103,17 @@ export const AwaazNative: NativeBridge = {
     return (await NativeAwaaz.openNotifications()) as ActionResult;
   },
 
+  async systemControl(control: SystemControl): Promise<ActionResult> {
+    return (await NativeAwaaz.systemControl(control)) as ActionResult;
+  },
+
+  async takeScreenshot(): Promise<string | null> {
+    const wrapped = (await NativeAwaaz.takeScreenshot()) as {
+      value?: string | null;
+    };
+    return wrapped.value ?? null;
+  },
+
   async wait(ms: number): Promise<ActionResult> {
     return (await NativeAwaaz.wait(ms)) as ActionResult;
   },
@@ -115,24 +130,112 @@ export const AwaazNative: NativeBridge = {
     return NativeAwaaz.overlayUpdate(state);
   },
 
-  overlayShowConfirmation(title: string, body: string): Promise<boolean> {
-    return NativeAwaaz.overlayShowConfirmation(title, body);
+  overlayShowConfirmation(
+    title: string,
+    body: string,
+    confirmLabel: string,
+    cancelLabel: string,
+  ): Promise<boolean> {
+    return NativeAwaaz.overlayShowConfirmation(
+      title,
+      body,
+      confirmLabel,
+      cancelLabel,
+    );
+  },
+
+  overlayHideConfirmation(): Promise<boolean> {
+    return NativeAwaaz.overlayHideConfirmation();
   },
 
   overlayHide(): Promise<boolean> {
     return NativeAwaaz.overlayHide();
   },
 
-  startListening(locale: string, preferOffline = false): Promise<boolean> {
-    return NativeAwaaz.startListening(locale, preferOffline);
+  async awaitSettled(
+    sinceMs: number,
+    changeMs: number,
+    quietMs: number,
+    maxMs: number,
+  ): Promise<ActionResult> {
+    return (await NativeAwaaz.awaitSettled(
+      sinceMs,
+      changeMs,
+      quietMs,
+      maxMs,
+    )) as ActionResult;
   },
 
-  stopListening(): Promise<boolean> {
-    return NativeAwaaz.stopListening();
+  isInCall(): Promise<boolean> {
+    return NativeAwaaz.isInCall();
+  },
+
+  muteCallForCommand(): Promise<boolean> {
+    return NativeAwaaz.muteCallForCommand();
+  },
+
+  restoreCallMic(): Promise<boolean> {
+    return NativeAwaaz.restoreCallMic();
+  },
+
+  async callAction(action: CallAction): Promise<ActionResult> {
+    return (await NativeAwaaz.callAction(action)) as ActionResult;
+  },
+
+  overlayShowCallControls(
+    title: string,
+    end: string,
+    mute: string,
+    speaker: string,
+    close: string,
+  ): Promise<boolean> {
+    return NativeAwaaz.overlayShowCallControls(
+      title,
+      end,
+      mute,
+      speaker,
+      close,
+    );
+  },
+
+  startAudioStream(session: number, inCall: boolean): Promise<boolean> {
+    return NativeAwaaz.startAudioStream(session, inCall);
+  },
+
+  stopAudioStream(session: number): Promise<boolean> {
+    return NativeAwaaz.stopAudioStream(session);
+  },
+
+  startListening(
+    locale: string,
+    preferOffline: boolean,
+    session: number,
+    inCall: boolean,
+    detectLanguage: boolean,
+  ): Promise<boolean> {
+    return NativeAwaaz.startListening(
+      locale,
+      preferOffline,
+      session,
+      inCall,
+      detectLanguage,
+    );
+  },
+
+  stopListening(session: number): Promise<boolean> {
+    return NativeAwaaz.stopListening(session);
   },
 
   speak(text: string, locale: string): Promise<boolean> {
     return NativeAwaaz.speak(text, locale);
+  },
+
+  async checkVoice(locale: string): Promise<VoiceSupport> {
+    return (await NativeAwaaz.checkVoice(locale)) as VoiceSupport;
+  },
+
+  async voiceLanguages(): Promise<VoiceLanguages> {
+    return (await NativeAwaaz.voiceLanguages()) as VoiceLanguages;
   },
 
   stopSpeaking(): Promise<boolean> {

@@ -2,7 +2,6 @@ package com.awaaz.app.service
 
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import com.awaaz.app.bridge.AwaazEventBus
 import com.awaaz.app.util.AwaazLog
 
 /**
@@ -26,10 +25,10 @@ class AwaazTileService : TileService() {
     super.onClick()
     if (AwaazForegroundService.isRunning) {
       AwaazLog.i("Tile tapped while running: stop")
-      AwaazEventBus.emit(AwaazEventBus.EVENT_STOP_REQUESTED, mapOf("source" to "tile"))
+      RunLauncher.stop(this, "tile")
     } else {
       AwaazLog.i("Tile tapped: trigger")
-      AwaazEventBus.emit(AwaazEventBus.EVENT_TRIGGER, mapOf("source" to "tile"))
+      RunLauncher.trigger(this, "tile")
     }
     refresh()
   }

@@ -19,6 +19,8 @@ export interface NativeStatus {
   readonly batteryExempt: boolean;
   /** True while the foreground service holding a run is alive. */
   readonly pipelineRunning: boolean;
+  /** The keyguard is up: no app can be operated until the user unlocks. */
+  readonly deviceLocked: boolean;
   readonly sdkInt: number;
   readonly manufacturer: string;
 }
@@ -125,8 +127,48 @@ export interface ActionResult {
   /** `openApp` success. */
   readonly packageName?: string;
   readonly label?: string;
+  /** `systemControl`: the device confirmed the new state. */
+  readonly verified?: boolean;
   /** `APP_NOT_FOUND`: the closest installed app labels. */
   readonly candidates?: readonly string[];
+}
+
+/** Device controls the agent may use. All are reversible. */
+export const SYSTEM_CONTROLS = [
+  'torch_on',
+  'torch_off',
+  'volume_up',
+  'volume_down',
+  'quick_settings',
+  'notifications',
+  'wifi_settings',
+] as const;
+
+export type SystemControl = (typeof SYSTEM_CONTROLS)[number];
+
+/** Languages this phone's speech services report. Null when they will not say. */
+export interface VoiceLanguages {
+  /** Recognised on the phone, without a connection. */
+  readonly heardOffline: readonly string[] | null;
+  /** Recognised with a connection. */
+  readonly heardOnline: readonly string[] | null;
+  /** Voices installed for speaking. */
+  readonly spoken: readonly string[] | null;
+}
+
+/** What can be done to a call in progress, without the planner. */
+export type CallAction =
+  | 'end'
+  | 'speaker_on'
+  | 'speaker_off'
+  | 'mute'
+  | 'unmute'
+  | 'volume_up'
+  | 'volume_down';
+
+/** Whether this device can speak a language. */
+export interface VoiceSupport {
+  readonly tts: boolean;
 }
 
 /** Which way to move scrollable content. */
@@ -140,18 +182,15 @@ export type ScrollDirection = 'forward' | 'backward';
  */
 export type RunSource = 'volume' | 'tile' | 'overlay' | 'text' | 'app';
 
-/** One line of the overlay's plan checklist. */
-export interface OverlayPlanItem {
-  readonly text: string;
-  readonly state: 'pending' | 'active' | 'done' | 'failed' | 'skipped' | string;
-}
+/** What the bubble shows. Colour and icon only; nothing is written on it. */
+export type BubbleState = 'idle' | 'listening' | 'working' | 'done' | 'failed';
 
-/** What to show on the native overlay. Omitted fields are left as they are. */
+/** What to change on the bubble. Omitted fields are left as they are. */
 export interface OverlayState {
-  readonly status?: string;
-  /** Live transcript while listening; empty hides the line. */
-  readonly transcript?: string;
-  readonly plan?: readonly OverlayPlanItem[];
+  readonly state?: BubbleState;
+  /** Read by TalkBack; not shown. */
+  readonly announcement?: string;
+  readonly stopLabel?: string;
 }
 
 /** Payload handed to the Headless JS agent task. */
@@ -166,6 +205,8 @@ export interface AgentTaskPayload {
   readonly task?: string;
   /** `run`: how the run was triggered, for the history. */
   readonly source?: RunSource;
+  /** `run`: when the user triggered it, device clock. For latency. */
+  readonly triggeredAt?: number;
 }
 
 /**
@@ -209,7 +250,40 @@ export interface NativeBridge {
   home(): Promise<ActionResult>;
   recents(): Promise<ActionResult>;
   openNotifications(): Promise<ActionResult>;
+  /** Torch, volume and system panels; reads the state back where Android allows. */
+  systemControl(control: SystemControl): Promise<ActionResult>;
+  /** Base64 JPEG of the screen, or null when Android refuses. */
+  takeScreenshot(): Promise<string | null>;
   wait(ms: number): Promise<ActionResult>;
+  /**
+   * Waits for the effect of something done at [sinceMs] (device clock), then for the screen
+   * to go quiet. Returns at once when both have already happened.
+   */
+  awaitSettled(
+    sinceMs: number,
+    changeMs: number,
+    quietMs: number,
+    maxMs: number,
+  ): Promise<ActionResult>;
+
+  isInCall(): Promise<boolean>;
+  /** Mutes the call for a command. False means it could not, so nothing may be captured. */
+  muteCallForCommand(): Promise<boolean>;
+  /** Puts the call's microphone back as it was. Always safe to call. */
+  restoreCallMic(): Promise<boolean>;
+  callAction(action: CallAction): Promise<ActionResult>;
+  overlayShowCallControls(
+    title: string,
+    end: string,
+    mute: string,
+    speaker: string,
+    close: string,
+  ): Promise<boolean>;
+
+  /** Streams microphone audio as events until stopped. */
+  startAudioStream(session: number, inCall: boolean): Promise<boolean>;
+  stopAudioStream(session: number): Promise<boolean>;
+
   /** Resolves as soon as the screen settles, or when the timeout passes. */
   waitForUiChange(timeoutMs: number): Promise<ActionResult>;
 
@@ -217,12 +291,29 @@ export interface NativeBridge {
   overlayShow(): Promise<boolean>;
   overlayUpdate(state: OverlayState): Promise<boolean>;
   /** Shows the single confirmation card; the answer arrives as an event. */
-  overlayShowConfirmation(title: string, body: string): Promise<boolean>;
+  overlayShowConfirmation(
+    title: string,
+    body: string,
+    confirmLabel: string,
+    cancelLabel: string,
+  ): Promise<boolean>;
+  overlayHideConfirmation(): Promise<boolean>;
   overlayHide(): Promise<boolean>;
 
-  startListening(locale: string, preferOffline?: boolean): Promise<boolean>;
-  stopListening(): Promise<boolean>;
+  /** Events carry [session], so a cancelled session cannot end its successor. */
+  startListening(
+    locale: string,
+    preferOffline: boolean,
+    session: number,
+    inCall: boolean,
+    detectLanguage: boolean,
+  ): Promise<boolean>;
+  stopListening(session: number): Promise<boolean>;
+  /** Resolves when the speech has finished, been interrupted, or failed. */
   speak(text: string, locale: string): Promise<boolean>;
+  checkVoice(locale: string): Promise<VoiceSupport>;
+  /** What this phone can hear and say, for the diagnostics in Settings. */
+  voiceLanguages(): Promise<VoiceLanguages>;
   stopSpeaking(): Promise<boolean>;
 
   /** Pushes trigger preferences into the accessibility service. */

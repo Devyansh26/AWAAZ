@@ -4,7 +4,9 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import com.awaaz.app.bridge.AwaazPackage
+import com.awaaz.app.call.CallController
 import com.awaaz.app.service.AwaazForegroundService
+import com.awaaz.app.voice.TtsController
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
@@ -35,6 +37,9 @@ class AwaazApplication : Application(), ReactApplication {
     super.onCreate()
     loadReactNative(this)
     createAgentNotificationChannel()
+    CallController.restore(this)
+    // Warm the speech engine now, so the first sentence is not the one that waits for it.
+    TtsController.get(this)
   }
 
   /**

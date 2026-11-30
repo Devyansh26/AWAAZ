@@ -100,6 +100,30 @@ export function RunCard({
             </View>
           ) : null}
 
+          {run.voice?.length ? (
+            <View style={styles.block}>
+              <Text style={styles.blockTitle}>What it heard</Text>
+              {run.voice.map((entry, index) => (
+                <Text key={index} style={styles.fact}>
+                  {entry.heard ? `“${entry.heard}”` : '(nothing)'} →{' '}
+                  {entry.meaning}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+
+          {run.timings ? (
+            <View style={styles.block}>
+              <Text style={styles.blockTitle}>Where the time went</Text>
+              {Object.entries(run.timings).map(([stage, value]) => (
+                <Text key={stage} style={styles.fact}>
+                  {stage}: {value}
+                  {stage === 'modelCalls' ? '' : ' ms'}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+
           <View style={styles.block}>
             <Text style={styles.blockTitle}>Steps ({run.history.length})</Text>
             {run.history.length === 0 ? (
@@ -177,7 +201,7 @@ const styles = StyleSheet.create({
   badgeText: { ...typography.small, fontWeight: '700' },
   meta: { ...typography.small, color: colors.textFaint },
   task: { ...typography.body, color: colors.text },
-  message: { ...typography.small, lineHeight: 18 },
+  message: { ...typography.small },
   plan: { gap: 2, paddingTop: spacing.xs },
   planRow: { ...typography.small, color: colors.textMuted },
   block: { gap: 2, paddingTop: spacing.sm },
@@ -187,7 +211,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   fact: { ...typography.small, color: colors.textMuted },
-  step: { ...typography.mono, color: colors.textMuted, lineHeight: 16 },
+  step: { ...typography.mono, color: colors.textMuted },
   stepFailed: { color: colors.warning },
   actions: { flexDirection: 'row', gap: spacing.sm },
   actionButton: { paddingHorizontal: 0, paddingVertical: spacing.xs },

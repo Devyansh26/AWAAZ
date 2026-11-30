@@ -12,7 +12,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.awaaz.app.MainActivity
 import com.awaaz.app.R
-import com.awaaz.app.bridge.AwaazEventBus
+import com.awaaz.app.call.CallController
 import com.awaaz.app.util.AwaazLog
 import com.awaaz.app.util.AwaazPermissions
 
@@ -87,8 +87,7 @@ class AwaazForegroundService : Service() {
         return START_NOT_STICKY
       }
       ACTION_USER_STOP -> {
-        AwaazEventBus.emit(
-            AwaazEventBus.EVENT_STOP_REQUESTED, mapOf("source" to "notification"))
+        RunLauncher.stop(this, "notification")
         shutdown()
         return START_NOT_STICKY
       }
@@ -111,6 +110,8 @@ class AwaazForegroundService : Service() {
 
   override fun onDestroy() {
     isRunning = false
+    // Whatever ended the run, the user gets their microphone back.
+    CallController.restore(this)
     releaseWakeLock()
     AwaazLog.i("Foreground service stopped")
     super.onDestroy()
@@ -118,7 +119,15 @@ class AwaazForegroundService : Service() {
 
   private fun startForegroundCompat(notification: Notification) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      startForeground(NOTIFICATION_ID, notification, foregroundTypes())
+      try {
+        startForeground(NOTIFICATION_ID, notification, foregroundTypes())
+      } catch (denied: SecurityException) {
+        // Android 14+ can refuse the microphone type to a start from the background. The
+        // run is still worth having: the recogniser may work, and typed runs need no mic.
+        AwaazLog.w("Microphone service type refused; continuing without it", denied)
+        startForeground(
+            NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+      }
     } else {
       // API 26-28 has no typed foreground services.
       startForeground(NOTIFICATION_ID, notification)

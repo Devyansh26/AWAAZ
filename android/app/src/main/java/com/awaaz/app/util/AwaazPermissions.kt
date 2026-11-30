@@ -1,6 +1,7 @@
 package com.awaaz.app.util
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -35,6 +36,8 @@ object AwaazPermissions {
           "notifications" to hasNotificationPermission(context),
           "overlay" to hasOverlayPermission(context),
           "batteryExempt" to isIgnoringBatteryOptimizations(context),
+          "deviceLocked" to
+              (context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true),
           "sdkInt" to Build.VERSION.SDK_INT,
           "manufacturer" to Build.MANUFACTURER,
       )

@@ -17,7 +17,10 @@ export const DEFAULT_AZURE_BASE_URL =
 export const DEFAULT_DEPLOYMENT_NAME = 'gpt-6-luna';
 
 /** Which speech recogniser to use. */
-export type SttEngineKind = 'android' | 'cloud';
+export type SttEngineKind = 'android' | 'vexyl';
+
+/** Key the Vexyl API key is stored under in the Keystore. */
+export const VEXYL_API_KEY_SECRET = 'vexyl.apiKey';
 
 /** How the agent should behave when it is about to do something. */
 export type RunMode =
@@ -55,12 +58,11 @@ export interface AgentSettings {
 
   // --- Voice ---
   readonly sttEngine: SttEngineKind;
-  /** BCP-47 locale for recognition, e.g. `hi-IN`, `en-IN`. */
-  readonly sttLocale: string;
-  /** Azure deployment used when `sttEngine` is `cloud`. */
-  readonly cloudSttDeployment: string;
+  /** VEXYL-STT server, e.g. `ws://127.0.0.1:8091` or `wss://…`. */
+  readonly vexylUrl: string;
   readonly ttsEnabled: boolean;
-  readonly preferBluetoothMic: boolean;
+  /** Listen for a spoken stop while a voice-started run is working. */
+  readonly voiceStop: boolean;
 
   // --- Triggers ---
   /** Window in which two Volume-Down presses count as a double press. */
@@ -96,7 +98,8 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   azureBaseUrl: DEFAULT_AZURE_BASE_URL,
   deploymentName: DEFAULT_DEPLOYMENT_NAME,
   proxyBaseUrl: '',
-  maxCompletionTokens: 1024,
+  // Reasoning deployments spend this budget thinking before they call a tool.
+  maxCompletionTokens: 4096,
   // Low but not zero: the planner needs a little freedom to phrase sub-goals, and a
   // stuck agent benefits from not repeating the identical failing action.
   temperature: 0.2,
@@ -106,38 +109,18 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   maxStepsTotal: 60,
   runMode: 'normal',
   visionFallback: false,
-  maxNodesPerSnapshot: 150,
+  maxNodesPerSnapshot: 100,
 
   sttEngine: 'android',
-  sttLocale: 'hi-IN',
-  cloudSttDeployment: 'whisper',
+  vexylUrl: 'ws://127.0.0.1:8091',
   ttsEnabled: true,
-  preferBluetoothMic: false,
+  voiceStop: true,
 
   doublePressWindowMs: 400,
   volumeTriggerEnabled: true,
 
   blockedPackages: DEFAULT_BLOCKED_PACKAGES,
 };
-
-/** Locales offered in Settings. The model replies in whatever the user actually spoke. */
-export const SUPPORTED_STT_LOCALES: readonly {
-  code: string;
-  label: string;
-}[] = [
-  { code: 'hi-IN', label: 'Hindi / Hinglish' },
-  { code: 'en-IN', label: 'English (India)' },
-  { code: 'en-US', label: 'English (US)' },
-  { code: 'bn-IN', label: 'Bengali' },
-  { code: 'ta-IN', label: 'Tamil' },
-  { code: 'te-IN', label: 'Telugu' },
-  { code: 'mr-IN', label: 'Marathi' },
-  { code: 'gu-IN', label: 'Gujarati' },
-  { code: 'kn-IN', label: 'Kannada' },
-  { code: 'ml-IN', label: 'Malayalam' },
-  { code: 'pa-IN', label: 'Punjabi' },
-  { code: 'ur-IN', label: 'Urdu' },
-];
 
 /** The base URL requests actually go to: the proxy when configured, else Azure. */
 export function effectiveBaseUrl(settings: AgentSettings): string {

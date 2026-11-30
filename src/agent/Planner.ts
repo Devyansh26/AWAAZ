@@ -1,11 +1,30 @@
 import { logger } from '../util/logger';
-import type { LlmClient, LlmToolDefinition } from './LlmClient';
+import { englishAppName, isLatin, transliterate } from './language';
+import type { LlmClient, LlmMessage, LlmToolDefinition } from './LlmClient';
 import { LlmError } from './LlmClient';
 import { parseArguments } from './ToolDefinitions';
+import { SCENARIO_KINDS } from './messages';
 import { buildPlannerMessages, buildReplanMessages } from './PromptBuilder';
 import type { Scratchpad } from './Scratchpad';
-import type { Plan, SubGoalProgress } from './types';
+import type { Plan, SubGoal, SubGoalProgress } from './types';
 import { planSchema } from './types';
+
+/** Accepted on the plan and on each sub-goal. */
+const TASK_FIELDS = {
+  searchQueryEnglish: {
+    type: 'string',
+    description: 'What to type into a search box. English, Latin letters only.',
+  },
+  contactName: {
+    type: 'string',
+    description: 'The person, exactly as the user said the name.',
+  },
+  messageBody: {
+    type: 'string',
+    description:
+      'Words dictated to a person, copied exactly: same language, same script.',
+  },
+} as const;
 
 /**
  * Turns a sentence into an ordered plan, and revises it when a step fails.
@@ -24,16 +43,21 @@ export class Planner {
     parameters: {
       type: 'object',
       properties: {
-        language: {
+        detectedLanguage: {
           type: 'string',
           description:
-            'The language the user spoke, e.g. "hi", "hinglish", "en".',
+            'Code of the language spoken: hi, hinglish, en, pa, pa-latn, ta, te, bn, mr, gu...',
         },
-        summary: {
+        replyLanguage: {
           type: 'string',
-          description:
-            "One line restating the whole task in the user's language.",
+          description: 'Code of the language to answer in.',
         },
+        intentEnglish: {
+          type: 'string',
+          description: 'What the user wants, in one English sentence.',
+        },
+        ...TASK_FIELDS,
+        appNameEnglish: { type: 'string', description: 'e.g. "YouTube".' },
         subGoals: {
           type: 'array',
           minItems: 1,
@@ -45,6 +69,28 @@ export class Planner {
               goal: { type: 'string' },
               targetApp: { type: 'string' },
               dependsOn: { type: 'array', items: { type: 'integer' } },
+              kind: { type: 'string', enum: [...SCENARIO_KINDS] },
+              expect: {
+                type: 'array',
+                items: { type: 'string' },
+                maxItems: 6,
+                description:
+                  'Alternative texts, any one of which being visible on screen proves success. As the phone would show them.',
+              },
+              ...TASK_FIELDS,
+              contactNameLatin: {
+                type: 'string',
+                description: 'contactName in Latin letters.',
+              },
+              messageTranslated: {
+                type: 'boolean',
+                description:
+                  'True only if the user asked for the message to be translated.',
+              },
+              wantOn: {
+                type: 'boolean',
+                description: 'For kind toggle: the wanted state.',
+              },
               sensitive: {
                 type: 'boolean',
                 description:
@@ -56,14 +102,19 @@ export class Planner {
           },
         },
       },
-      required: ['subGoals'],
+      required: [
+        'detectedLanguage',
+        'replyLanguage',
+        'intentEnglish',
+        'subGoals',
+      ],
       additionalProperties: false,
     },
   };
 
   /** Builds the initial plan for [task]. */
-  async plan(task: string, signal?: AbortSignal): Promise<Plan> {
-    return this.request(buildPlannerMessages(task), signal);
+  async plan(task: string, signal?: AbortSignal, hint?: string): Promise<Plan> {
+    return this.request(buildPlannerMessages(task, hint), task, signal);
   }
 
   /**
@@ -80,21 +131,62 @@ export class Planner {
   ): Promise<Plan> {
     return this.request(
       buildReplanMessages(task, progress, failureReason, scratchpad),
+      task,
       signal,
     );
   }
 
+  /**
+   * Asks for a plan, and once more if it is unusable or in the wrong language.
+   *
+   * The second time, what is still in the wrong script is transliterated: worse than a
+   * translation, but it can be searched for, and it never types Devanagari into a search box.
+   */
   private async request(
-    messages: ReturnType<typeof buildPlannerMessages>,
+    messages: readonly LlmMessage[],
+    task: string,
     signal?: AbortSignal,
   ): Promise<Plan> {
-    const response = await this.llm.complete({
-      messages,
-      tools: [Planner.PLAN_TOOL],
-      ...(signal ? { signal } : {}),
-    });
+    const ask = async (extra: readonly LlmMessage[]): Promise<Plan> => {
+      const response = await this.llm.complete({
+        messages: [...messages, ...extra],
+        tools: [Planner.PLAN_TOOL],
+        ...(signal ? { signal } : {}),
+      });
+      return this.parse(response.toolCall.rawArguments);
+    };
+    let problems: string[] = [];
+    try {
+      const plan = await ask([]);
+      problems = languageProblems(plan, task);
+      if (problems.length === 0) {
+        return plan;
+      }
+    } catch (error) {
+      if (!(error instanceof LlmError) || error.kind !== 'malformedResponse') {
+        throw error;
+      }
+    }
+    logger.info(
+      `Plan needs another try (${problems.length} language problems)`,
+    );
+    const second = await ask(
+      problems.length > 0
+        ? [
+            {
+              role: 'user',
+              content: `Your plan had these problems: ${problems.join(
+                ' ',
+              )} Submit it again, corrected.`,
+            },
+          ]
+        : [],
+    );
+    return repairLanguage(second);
+  }
 
-    const parsed = parseArguments(response.toolCall.rawArguments);
+  private parse(raw: string): Plan {
+    const parsed = parseArguments(raw);
     if (!parsed.ok) {
       throw new LlmError(
         'malformedResponse',
@@ -114,13 +206,11 @@ export class Planner {
     }
 
     const normalised = normalisePlan(plan.data);
+    // Kinds only: goals and messages are the user's business.
     logger.info(
       `Plan: ${normalised.subGoals
-        .map(
-          goal =>
-            `[${goal.id}] ${goal.goal}${goal.sensitive ? ' (sensitive)' : ''}`,
-        )
-        .join(' | ')}`,
+        .map(goal => `${goal.kind}${goal.sensitive ? ' (sensitive)' : ''}`)
+        .join(', ')}`,
     );
     return normalised;
   }
@@ -137,13 +227,107 @@ export function normalisePlan(plan: Plan): Plan {
   const idMap = new Map<number, number>();
   plan.subGoals.forEach((goal, index) => idMap.set(goal.id, index + 1));
 
-  const subGoals = plan.subGoals.map((goal, index) => ({
+  const subGoals = withTaskFields(plan).map((goal, index) => ({
     ...goal,
+    targetApp: englishAppName(goal.targetApp),
     id: index + 1,
+    // Not left to the model: these always end in something irreversible.
+    sensitive:
+      goal.sensitive ||
+      goal.kind === 'message' ||
+      goal.kind === 'call' ||
+      goal.kind === 'ride',
     dependsOn: (goal.dependsOn ?? [])
       .map(dependency => idMap.get(dependency))
       .filter((id): id is number => id !== undefined && id < index + 1),
   }));
 
   return { ...plan, subGoals };
+}
+
+/** Gives fields stated once for the whole task to the sub-goals they belong to. */
+function withTaskFields(plan: Plan): SubGoal[] {
+  const person = (goal: SubGoal): boolean =>
+    goal.kind === 'message' || goal.kind === 'call';
+  const only = plan.subGoals.length === 1;
+  return plan.subGoals.map(goal => {
+    const query =
+      goal.searchQueryEnglish ??
+      (goal.kind === 'play_media' ||
+      goal.kind === 'web_answer' ||
+      goal.kind === 'ride' ||
+      (only && !person(goal))
+        ? plan.searchQueryEnglish
+        : undefined);
+    const contact =
+      goal.contactName ?? (person(goal) ? plan.contactName : undefined);
+    const body =
+      goal.messageBody ??
+      (goal.kind === 'message' ? plan.messageBody : undefined);
+    const latin =
+      goal.contactNameLatin ?? (contact ? transliterate(contact) : undefined);
+    return {
+      ...goal,
+      targetApp: goal.targetApp || (only ? plan.appNameEnglish ?? '' : ''),
+      ...(query ? { searchQueryEnglish: query } : {}),
+      ...(contact ? { contactName: contact } : {}),
+      ...(latin ? { contactNameLatin: latin } : {}),
+      ...(body ? { messageBody: body } : {}),
+    };
+  });
+}
+
+const wordsOf = (text: string): string[] =>
+  text
+    .normalize('NFC')
+    .toLowerCase()
+    .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+
+/** What is in the wrong language, in terms the model can act on. */
+function languageProblems(plan: Plan, task: string): string[] {
+  const problems: string[] = [];
+  if (!isLatin(plan.intentEnglish)) {
+    problems.push('intentEnglish is not English.');
+  }
+  const said = new Set(wordsOf(task));
+  for (const goal of plan.subGoals) {
+    if (!isLatin(goal.goal)) {
+      problems.push(`The goal of sub-goal ${goal.id} is not English.`);
+    }
+    if (goal.searchQueryEnglish && !isLatin(goal.searchQueryEnglish)) {
+      problems.push(
+        `searchQueryEnglish of sub-goal ${goal.id} is not English in Latin letters.`,
+      );
+    }
+    // A message is someone's own words. Changing them is not the planner's to do.
+    if (
+      goal.messageBody &&
+      !goal.messageTranslated &&
+      wordsOf(goal.messageBody).some(word => !said.has(word))
+    ) {
+      problems.push(
+        `messageBody of sub-goal ${goal.id} changes the user's words. Copy them exactly, or leave it out if the message has to be composed.`,
+      );
+    }
+  }
+  return problems;
+}
+
+function repairLanguage(plan: Plan): Plan {
+  const latin = (text: string): string =>
+    isLatin(text) ? text : transliterate(text);
+  return {
+    ...plan,
+    intentEnglish: latin(plan.intentEnglish),
+    subGoals: plan.subGoals.map(goal => {
+      const { searchQueryEnglish, ...rest } = goal;
+      const query = searchQueryEnglish ? latin(searchQueryEnglish) : undefined;
+      return {
+        ...rest,
+        goal: latin(goal.goal),
+        // Urdu cannot be transliterated here; better no query than an untypeable one.
+        ...(query && isLatin(query) ? { searchQueryEnglish: query } : {}),
+      };
+    }),
+  };
 }

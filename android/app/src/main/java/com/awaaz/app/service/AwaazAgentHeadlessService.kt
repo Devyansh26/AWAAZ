@@ -2,6 +2,7 @@ package com.awaaz.app.service
 
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import com.awaaz.app.util.AwaazLog
 import com.facebook.react.HeadlessJsTaskService
 import com.facebook.react.bridge.Arguments
@@ -40,7 +41,18 @@ class AwaazAgentHeadlessService : HeadlessJsTaskService() {
     fun start(context: Context, payload: Map<String, Any?>): Boolean {
       val intent =
           Intent(context, AwaazAgentHeadlessService::class.java).apply {
-            putExtra(EXTRA_PAYLOAD, Arguments.toBundle(Arguments.makeNativeMap(payload)))
+            // A plain Bundle: the native map needs a runtime that may not be up yet.
+            putExtra(
+                EXTRA_PAYLOAD,
+                Bundle().apply {
+                  payload.forEach { (key, value) ->
+                    when (value) {
+                      is String -> putString(key, value)
+                      is Number -> putDouble(key, value.toDouble())
+                      is Boolean -> putBoolean(key, value)
+                    }
+                  }
+                })
           }
       return try {
         context.startService(intent)

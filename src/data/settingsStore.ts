@@ -13,7 +13,19 @@ const KEY = 'settings:v1';
  */
 export function loadSettings(): AgentSettings {
   const stored = readJson<Partial<AgentSettings>>(KEY, {});
-  return { ...DEFAULT_SETTINGS, ...stored };
+  // Language used to be chosen here. A leftover must not look like it still is.
+  delete (stored as { sttLocale?: string }).sttLocale;
+  const merged = { ...DEFAULT_SETTINGS, ...stored };
+  return {
+    ...merged,
+    // 150 was the old default, saved along with everything else. Prompts that size were a
+    // large part of every step's delay.
+    maxNodesPerSnapshot:
+      merged.maxNodesPerSnapshot === 150
+        ? DEFAULT_SETTINGS.maxNodesPerSnapshot
+        : merged.maxNodesPerSnapshot,
+    sttEngine: merged.sttEngine === 'vexyl' ? 'vexyl' : 'android',
+  };
 }
 
 /** Persists [settings] so the Headless JS task sees the same values the UI does. */

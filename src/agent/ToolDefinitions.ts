@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { SYSTEM_CONTROLS } from '../native/types';
 import type { LlmToolDefinition, LlmToolCall } from './LlmClient';
 import type { AgentAction, AgentActionKind } from './types';
 import {
@@ -13,6 +14,7 @@ import {
   scrollArgs,
   stageActionArgs,
   swipeArgs,
+  systemControlArgs,
   typeTextArgs,
   waitArgs,
 } from './types';
@@ -147,6 +149,20 @@ export const TOOL_DEFINITIONS: readonly LlmToolDefinition[] = [
     },
   },
   {
+    name: 'system_control',
+    description:
+      'Switch the torch, step the volume, or open Quick Settings, notifications or the ' +
+      'Wi-Fi screen. Use this instead of hunting for them.',
+    parameters: {
+      type: 'object',
+      properties: {
+        control: { type: 'string', enum: [...SYSTEM_CONTROLS] },
+      },
+      required: ['control'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'request_screenshot',
     description:
       'Ask for a picture of the screen. Use only when the snapshot is marked limited ' +
@@ -180,8 +196,8 @@ export const TOOL_DEFINITIONS: readonly LlmToolDefinition[] = [
     name: 'ask_user',
     description:
       'Ask the user a question when you genuinely cannot proceed without an answer — a ' +
-      'missing recipient, an ambiguous choice. Ends the run; do not use it for progress ' +
-      'updates.',
+      'missing recipient, several contacts with that name. Their spoken answer comes ' +
+      'back in FACTS. Do not use it for progress updates or to confirm an action.',
     parameters: {
       type: 'object',
       properties: { question: { type: 'string' } },
@@ -263,6 +279,7 @@ const ARG_SCHEMAS = {
   scroll: scrollArgs,
   swipe: swipeArgs,
   wait: waitArgs,
+  system_control: systemControlArgs,
   request_screenshot: requestScreenshotArgs,
   remember: rememberArgs,
   ask_user: askUserArgs,

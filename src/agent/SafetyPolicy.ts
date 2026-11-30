@@ -1,5 +1,6 @@
 import type { AgentSettings } from '../data/AgentConfig';
 import type { ScreenSnapshot, UiNode } from '../native/types';
+import { descendants } from './screen';
 import type { AgentAction, SubGoal } from './types';
 
 /**
@@ -59,9 +60,50 @@ const COMMIT_KEYWORDS: readonly string[] = [
   'book ride',
   'allow',
   'grant',
+  'call',
+  'dial',
+  'voice call',
+  'video call',
+  // Punjabi, Gurmukhi
+  'ਭੇਜੋ',
+  'ਭੇਜ',
+  'ਕਾਲ',
+  'ਡਾਇਲ',
+  'ਫੋਨ ਕਰੋ',
+  'ਬੁੱਕ',
+  'ਮਿਟਾਓ',
+  'ਮਿਟਾ',
+  'ਡਿਲੀਟ',
+  'ਹਟਾਓ',
+  'ਭੁਗਤਾਨ',
+  'ਅਦਾ ਕਰੋ',
+  'ਖਰੀਦੋ',
+  'ਆਰਡਰ',
+  'ਪੁਸ਼ਟੀ',
+  'ਕਨਫਰਮ',
+  'ਸਬਮਿਟ',
+  'ਪੋਸਟ ਕਰੋ',
+  'ਸਾਂਝਾ ਕਰੋ',
+  'ਸ਼ੇਅਰ',
+  'ਇੰਸਟਾਲ',
+  'ਸਥਾਪਤ',
+  'ਟ੍ਰਾਂਸਫਰ',
+  'ਇਜਾਜ਼ਤ ਦਿਓ',
+  'ਆਗਿਆ ਦਿਓ',
+  // Send, in the other languages Awaaz listens in
+  'পাঠান',
+  'அனுப்பு',
+  'పంపు',
+  'पाठवा',
+  'મોકલો',
+  'ಕಳುಹಿಸಿ',
+  'അയയ്ക്കുക',
+  'بھیجیں',
   // Hindi, Devanagari
   'भेजें',
   'भेजो',
+  'कॉल',
+  'डायल',
   'भुगतान',
   'बुक',
   'खरीदें',
@@ -69,6 +111,15 @@ const COMMIT_KEYWORDS: readonly string[] = [
   'पुष्टि',
   'हटाएं',
   'डिलीट',
+  'मिटाएं',
+  'कन्फर्म',
+  'सबमिट',
+  'साझा करें',
+  'शेयर',
+  'पोस्ट करें',
+  'इंस्टॉल',
+  'ट्रांसफर',
+  'अनुमति दें',
   // Romanised Hindi, as Indian apps often label them
   'bhejo',
   'bhejein',
@@ -80,6 +131,8 @@ const COMMIT_KEYWORDS: readonly string[] = [
 const BENIGN_PHRASES: readonly string[] = [
   'send feedback',
   'send a message', // a compose affordance, not the send itself
+  'call history',
+  'call log',
   'order history',
   'my orders',
   'past orders',
@@ -89,8 +142,33 @@ const BENIGN_PHRASES: readonly string[] = [
   'payment history',
   'delete account?', // a menu entry leading to a confirm screen
   'share app',
+  'कॉल इतिहास',
+  'कॉल लॉग',
+  'ऑर्डर इतिहास',
+  'ਕਾਲ ਇਤਿਹਾਸ',
+  'ਕਾਲ ਲੌਗ',
   'post notifications',
 ];
+
+/** Resource-id words that commit, for icon buttons with no label at all. */
+const COMMIT_ID_WORDS =
+  /(^|_)(send|call|dial|pay|book|buy|post|submit|delete|checkout)(_|$)/;
+
+/** Dialers place calls from list rows, so nearly every tap in one is a commit. */
+const DIALER_PACKAGES = /\.(dialer|incallui)$|^com\.android\.phone$/;
+
+const DIALER_NAVIGATION =
+  /^(search|contacts|favou?rites|recents|keypad|back|navigate up|clear|close)\b|^(खोजें?|संपर्क|ਖੋਜੋ?|ਸੰਪਰਕ)$/i;
+
+/** Fields where the keyboard's action key searches rather than sends. */
+const SEARCH_FIELD =
+  /search|url|address bar|location_bar|omnibox|where to|destination|खोज|ਖੋਜ/i;
+
+/** Fields where it sends, whatever else they say. */
+const MESSAGE_FIELD = /message|compose|reply|comment|chat|संदेश|ਸੁਨੇਹਾ/i;
+
+/** A nested label longer than this is content, not a button. */
+const MAX_NESTED_LABEL = 24;
 
 /** What the policy decided about an action. */
 export type SafetyVerdict =
@@ -152,6 +230,51 @@ export class SafetyPolicy {
       }
     }
 
+    if (
+      subGoal?.kind === 'describe_screen' &&
+      !READ_ONLY_ACTIONS.has(action.kind)
+    ) {
+      return {
+        kind: 'block',
+        reason: 'This task only reads the screen. Nothing may be touched.',
+      };
+    }
+
+    // The keyboard's action key is Send in many chat apps, so outside a search field it
+    // would commit without ever touching a button.
+    if (action.kind === 'type_text' && action.args.submit) {
+      const node = findNode(snapshot, action.args.nodeId);
+      const field = `${node?.viewId ?? ''} ${node?.hint ?? ''} ${
+        node?.desc ?? ''
+      }`;
+      // The field's own text counts only while it is not something already typed.
+      const isSearch =
+        SEARCH_FIELD.test(field) ||
+        (!subGoal?.sensitive && SEARCH_FIELD.test(node?.text ?? ''));
+      if (!node || !isSearch || MESSAGE_FIELD.test(field)) {
+        return {
+          kind: 'block',
+          reason:
+            'Submitting is only allowed in a search or address field. Type with submit=false, then use the button on screen.',
+        };
+      }
+    }
+
+    if (action.kind === 'swipe') {
+      const { x1, y1, x2, y2 } = action.args;
+      const startsOnCommit = snapshot.nodes.some(
+        node => contains(node, x1, y1) && commits(node, snapshot),
+      );
+      const sideways = Math.abs(x2 - x1) > Math.abs(y2 - y1);
+      if (startsOnCommit || (subGoal?.sensitive && sideways)) {
+        return {
+          kind: 'block',
+          reason:
+            'That swipe could confirm something. Stage the action instead.',
+        };
+      }
+    }
+
     if (action.kind !== 'click' && action.kind !== 'long_click') {
       return { kind: 'allow' };
     }
@@ -162,7 +285,18 @@ export class SafetyPolicy {
     }
 
     const label = nodeLabel(node);
-    if (isCommitLabel(label)) {
+    if (
+      DIALER_PACKAGES.test(snapshot.packageName) &&
+      !node.editable &&
+      !DIALER_NAVIGATION.test(label.trim())
+    ) {
+      return {
+        kind: 'stage',
+        reason: `Tapping "${label.trim()}" in the phone app may place a call. Stage it instead.`,
+      };
+    }
+
+    if (commits(node, snapshot)) {
       return {
         kind: 'stage',
         reason: `"${label.trim()}" looks like it commits something. Stage it instead and let the user confirm.`,
@@ -191,9 +325,69 @@ export class SafetyPolicy {
   }
 }
 
+const READ_ONLY_ACTIONS: ReadonlySet<AgentAction['kind']> = new Set([
+  'wait',
+  'remember',
+  'request_screenshot',
+  'ask_user',
+  'goal_done',
+  'finish',
+  'fail',
+]);
+
 /** The text a user would read on this control. */
 export function nodeLabel(node: UiNode): string {
-  return (node.text ?? node.desc ?? node.hint ?? '').toLowerCase();
+  const own = [node.text, node.desc].filter(Boolean).join(' ');
+  return (own || node.hint || '').toLowerCase();
+}
+
+/**
+ * True when tapping this node would commit something.
+ *
+ * Looks past the node itself, because apps put the label on a child of the thing that is
+ * clickable, or on a label inside it, or only in the resource id of an icon.
+ */
+function commits(node: UiNode, snapshot: ScreenSnapshot): boolean {
+  if (isCommitLabel(nodeLabel(node))) {
+    return true;
+  }
+  const nested = (other: UiNode): boolean => {
+    const label = nodeLabel(other);
+    return label.length <= MAX_NESTED_LABEL && isCommitLabel(label);
+  };
+  if (
+    !nodeLabel(node) &&
+    (COMMIT_ID_WORDS.test(node.viewId ?? '') ||
+      descendants(node, snapshot).some(
+        child => !child.clickable && nested(child),
+      ))
+  ) {
+    return true;
+  }
+  if (!node.clickable) {
+    // The tap will land on the nearest clickable ancestor.
+    let parent = snapshot.nodes.find(n => n.id === node.parentId);
+    while (parent && !parent.clickable) {
+      const next = parent.parentId;
+      parent = snapshot.nodes.find(n => n.id === next);
+    }
+    return (
+      parent !== undefined &&
+      (nested(parent) || COMMIT_ID_WORDS.test(parent.viewId ?? ''))
+    );
+  }
+  return false;
+}
+
+function contains(node: UiNode, x: number, y: number): boolean {
+  const [left, top, right, bottom] = node.bounds;
+  return (
+    (node.clickable ?? false) &&
+    x >= left &&
+    x <= right &&
+    y >= top &&
+    y <= bottom
+  );
 }
 
 /**
@@ -207,10 +401,21 @@ export function isCommitLabel(label: string): boolean {
   if (text.length === 0) {
     return false;
   }
-  if (BENIGN_PHRASES.some(phrase => text.includes(phrase))) {
+  if (BENIGN_PHRASES.some(phrase => fold(text).includes(fold(phrase)))) {
     return false;
   }
   return COMMIT_KEYWORDS.some(keyword => matchesKeyword(text, keyword));
+}
+
+/**
+ * One spelling per word: a dot below a letter may be part of it or a mark of its own, and
+ * apps disagree, so both compare equal without it. Chandrabindu likewise.
+ */
+function fold(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u093C\u0A3C]/g, '')
+    .replace(/\u0901/g, '\u0902');
 }
 
 /**
@@ -222,11 +427,11 @@ export function isCommitLabel(label: string): boolean {
  */
 function matchesKeyword(text: string, keyword: string): boolean {
   if (keyword.includes(' ')) {
-    return text.includes(keyword);
+    return fold(text).includes(fold(keyword));
   }
   // Devanagari has no ASCII word boundaries, so fall back to substring for non-Latin.
   if (!/^[a-z]+$/.test(keyword)) {
-    return text.includes(keyword);
+    return fold(text).includes(fold(keyword));
   }
   return new RegExp(`\\b${keyword}\\b`).test(text);
 }

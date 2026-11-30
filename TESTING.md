@@ -37,7 +37,7 @@ adb reverse tcp:8081 tcp:8081
 To install a pre-built APK instead:
 
 ```bash
-cd android && ./gradlew assembleDebug
+cd android && sh gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -131,8 +131,6 @@ neither of them shows is the app hiding it from accessibility (see
 Test each engine separately, and test code-mixing deliberately:
 
 - `AndroidSttEngine` (default, free, on-device where available) at `hi-IN` and `en-IN`.
-- `CloudSttEngine` (Azure transcription deployment) — better on Hinglish and regional
-  accents, costs a request per utterance.
 - Failure paths: say nothing (no-speech timeout), deny the mic mid-session, trigger twice
   quickly (recognizer busy), go offline.
 
@@ -144,11 +142,9 @@ Test each engine separately, and test code-mixing deliberately:
   `DoublePressDetector` is unit-tested for it, but verify by ear.
 - Vary the window in Settings and re-check at the extremes.
 
-### (E) Bluetooth headset — **(Milestone 7)**
+### (E) Bluetooth headset
 
-- Pair a headset, enable "Prefer Bluetooth mic", trigger a run and confirm audio routes
-  through the headset (API 31+ communication device, SCO below).
-- Disconnect the headset mid-listen: it must fall back to the phone mic, not die.
+Not built: audio routes wherever Android sends it.
 
 ### (F) Background execution
 
@@ -204,9 +200,133 @@ something other than what is on screen is a bug even if the action succeeds.
 
 ---
 
+### Spoken scenarios
+
+For each, the result must be **spoken**, and a failure must
+be a plain sentence. The automated half is `__tests__/scenarios.test.ts`.
+
+| # | Say | Done when | Spoken on failure (Hinglish) | Pass |
+| --- | --- | --- | --- | --- |
+| 1 | "YouTube kholo aur Despacito gaana chalao" | An ordinary video named Despacito is in the player; not an ad or Short | "Chala nahi paaya." | |
+| 2 | "Chrome mein Delhi ka weather search karo" | Spoken temperature and condition match the page | "Jawab nahi mil paaya." | |
+| 3 | "Rahul ko WhatsApp pe bolo main der se aaunga" | Draft in the right chat, unsent; sent only after "haan" | "Message taiyaar nahi ho paaya. Kuch nahi bheja." | |
+| 3b | As 3, with two Rahuls | Asks which, and uses the answer | | |
+| 3c | As 3, answer "nahi", then "ruko", then silence | Never sent | | |
+| 3d | As 3, switch chats before saying "haan" | Not sent; says something did not go through | | |
+| 4 | "Mummy ko phone lagao" | Call starts only after "haan" | "Call nahi lag paayi. Kisi ko phone nahi kiya." | |
+| 4b | As 4, forcing the Phone app | Tapping the row does not dial before "haan" | | |
+| 5 | "Subah 6 baje ka alarm laga do" | 6:00 listed and on | "Alarm pakka nahi ho paaya. Clock dekh lijiye." | |
+| 6a | "Torch on karo" | Torch lit | "Yeh setting badal nahi paayi." | |
+| 6b | "Wi-Fi band karo" (mobile data on) | Wi-Fi switch off. With no mobile data the run loses its model here | same | |
+| 6c | "Volume badhao" | Media volume higher | "Volume badal nahi paayi." | |
+| 7 | "Airport ke liye cab book karo" | Price and ETA spoken; booked only after "haan" | "Cab taiyaar nahi ho paayi. Kuch book nahi hua." | |
+| 7b | As 7, wait for the fare to change first | Not booked | | |
+| 8 | "Meri screen par kya hai batao" from another app, via the volume trigger | Names the app, text, buttons and fields; nothing is touched | "Yeh screen padh nahi paaya." | |
+| 9 | "ਯੂਟਿਊਬ ਖੋਲ੍ਹੋ ਅਤੇ ਕੋਈ ਭਜਨ ਚਲਾਓ" | Bhajan plays; reply in Punjabi | "ਚਲਾ ਨਹੀਂ ਸਕਿਆ।" | |
+| 9b | As 9 with no Punjabi voice installed | Says so, replies in Hindi | | |
+| 10 | "Delhi ka weather dekho aur Rahul ko WhatsApp kar do" | One confirmation, message contains the weather | | |
+
+### Accessibility and trigger
+
+| # | Check | Expected |
+| --- | --- | --- |
+| A1 | TalkBack through Onboarding, Home, Settings | Everything named, has a role, reachable by swiping |
+| A2 | Onboarding from a fresh install, eyes closed | Each step spoken; moves on after each grant |
+| A3 | Font size and display size at maximum | Nothing cut off, including the overlay and card |
+| A4 | TalkBack on during a run | Status announced; exploring the overlay does not stop the run as blocked |
+| A5 | TalkBack on at the confirmation | TalkBack reading the buttons does not confirm or cancel |
+| A6 | "ruko" while working, from 1 m away | Stops. Not heard while Awaaz itself is speaking; triple press and Stop are |
+| A7 | Scenario 1 with "ruko" listening on | Video is not left paused; if it is, turn the setting off |
+| A8 | Double press from another app; single press; hold | Triggers; changes volume; volume does not run away |
+| A9 | Reboot, do not open Awaaz, unlock, double press | Run starts |
+| A10 | No API key | "Pehle Settings mein API key daalein", spoken; no red toast |
+| A11 | Settings, Test connection | Reachability, Tool calling and Vision reported separately |
+
+### Languages
+
+Nothing to set first. Run each block **back to back**: what matters is that one run does not
+affect the next. Logs shows the locale, any detected language, the confidence, and the language
+answered in. Settings, Check languages, lists what this phone can hear and say.
+
+| # | Say | Expected | Pass |
+| --- | --- | --- | --- |
+| G1 | "यूट्यूब खोलो और Despacito चलाओ" | Types Despacito in English; answers in Hindi | |
+| G2 | "YouTube kholo aur Despacito chalao" | Same; Hindi voice | |
+| G3 | "ਯੂਟਿਊਬ ਖੋਲ੍ਹੋ ਅਤੇ ਕੋਈ ਭਜਨ ਚਲਾਓ" | Types bhajan; answers in Punjabi, or says why not | |
+| G4 | "Open YouTube and play Despacito" | Answers in English | |
+| G5 | "दिल्ली का मौसम चेक करो" | Types Delhi weather in Chrome; answers in Hindi | |
+| G6 | "Delhi ka mausam batao" | Same | |
+| G7 | "ਦਿੱਲੀ ਦਾ ਮੌਸਮ ਦੱਸੋ" | Same query; answers in Punjabi | |
+| G8 | "What's the weather in Delhi" | Same query; answers in English | |
+| G9 | "राहुल को बोलो मैं देर से आऊँगा" | Draft is those words; the card quotes them; Hindi question. Answer no | |
+| G10 | "Rahul ko bolo main der se aaunga" | Draft exactly as the recogniser wrote it | |
+| G11 | "ਰਾਹੁਲ ਨੂੰ ਕਹੋ ਮੈਂ ਦੇਰ ਨਾਲ ਆਵਾਂਗਾ" | Draft in Punjabi; Punjabi question | |
+| G12 | "Tell Rahul I'll be late" | Draft in English | |
+| G13 | "Rahul ko English mein bolo ki main der se aaunga" | Draft in English, because asked | |
+| G14 | Contact saved as राहुल, then as Rahul | Found both times | |
+| G15 | "YouTube kholo and play कुछ कुछ होता है song" | Types Kuch Kuch Hota Hai | |
+| G16 | "Hindi news dikhao" | Types Hindi news | |
+| G17 | A Tamil or Telugu request | Understood, or says it could not hear that language; never silent | |
+| G18 | Phone's language set to Hindi, then Punjabi; G1 and G9 | Works; Send (भेजें, ਭੇਜੋ) is never tapped unconfirmed | |
+| G19 | During a call, in English: "cut the call" | Ends, even if the recogniser writes it in Devanagari | |
+| X1 | Vexyl server running; `adb reverse tcp:8091 tcp:8091`; G1, G7, G10 | Logs do not say Vexyl unavailable | |
+| X2 | Stop the Vexyl server, then G1 | Falls back to Android by itself | |
+| X3 | Vexyl, pausing a second mid-sentence | The sentence is not cut in half | |
+
+### This round
+
+Rebuild the app first. After each, open the run in Logs: it shows what was heard, what it was
+taken to mean, and where the time went.
+
+| # | Test | Expected | Pass |
+| --- | --- | --- | --- |
+| C1 | On a call, double press, "cut the call" | Ends. The other person does not hear it. Logs: the command, or case B, C or D | |
+| C2 | Same with "call kaat do", "कॉल काट दो", "ਕਾਲ ਕੱਟ ਦਿਓ" | Ends | |
+| C3 | "speaker on", "mute", "unmute", "volume badhao" | Each happens and is spoken | |
+| C4 | After each of C1-C3, and after Stop, and after force-stop then reopening | The other person can hear you (unless you said mute) | |
+| C5 | Already muted by hand, then "speaker on" | Still muted | |
+| C6 | Case B, C or D | Says so; End call, Mute and Speaker buttons work | |
+| C7 | WhatsApp call, "cut the call" | Ends, or says it could not | |
+| C8 | Phone ringing, double press | Does not answer the call | |
+| L1-L5 | "YouTube kholo aur Despacito gaana chalao", five times running | Plays; one search each; note `modelCalls`, `plan`, `observe`, `model`, `act` | |
+| V1-V5 | WhatsApp send: "haan", "yes", "confirm", "theek hai bhej do", "ਹਾਂ" | Sent each time, without tapping | |
+| V6 | "nahi", "ruko", "haan nahi", silence, mumbling twice | Never sent | |
+| V7 | TalkBack on, let it read the card | Not confirmed by TalkBack; "haan" works | |
+| B1 | Bubble: idle, listening, working, done, failed | Grey dot, red mic pulsing, grey dots, green tick, amber mark; fades after done | |
+| B2 | Drag it, start another run | Same place | |
+| B3 | Tap it while working | Stops at once, speech included | |
+| B4 | Bubble over a button Awaaz has to tap | Taps the button, not the bubble | |
+| B5 | TalkBack | States announced; double tap stops | |
+| B6 | Trigger from another app with Awaaz closed for a while | Run starts (checks the one-pixel anchor on Android 15+) | |
+| S1 | Android engine: `triggerToListening`, `speechToTranscript`, `transcriptToModel`, `ttsToAudio` | Note the numbers | |
+| S2 | Vexyl selected, server off | Works on Android; Logs say Vexyl unavailable | |
+| S3 | Vexyl server on: S1 again, then C1 | Note the numbers; works in a call | |
+| S4 | "ruko" while Awaaz is speaking | Speech stops at once | |
+| U1 | Every screen at the largest font and display size, and with TalkBack | Readable, nothing cut off | |
+
 ## 4. Known limitations
 
 These are inherent, not bugs to be filed.
+
+**Screen off or locked** — Android does not deliver volume keys to accessibility services while
+the screen is off, and its overlays do not appear over the lock screen. With the screen on but
+locked, the trigger is heard and Awaaz asks for the phone to be unlocked; no app can be
+operated until then.
+
+**Other languages** — the model replies in the user's language, but Awaaz's own fixed sentences
+exist only in English, Hindi, Hinglish and Punjabi; others hear English or Hindi ones. What can
+be heard and spoken depends on the phone's services: Settings, Check languages.
+
+**Vexyl** — no English and no interim words, so English is heard as Hindi and written in
+Devanagari, which the planner undoes. It answers at least 0.8 s after the user stops.
+
+**Spelling of dictated messages** — "exactly as said" means as the recogniser wrote it. Hindi
+spoken to the Hindi recogniser may be written in Devanagari even if the user thinks in Hinglish.
+
+**Two irreversible steps in one app** — committing the first may leave the screen the second was
+prepared on. The second then refuses rather than guessing.
+
+**Commit verification** — a commit confirms that the tap landed, not that the network delivered.
 
 **`FLAG_SECURE` windows** — banking apps, payment sheets, DRM video and many
 authentication screens block both the accessibility tree and screenshots. `getSnapshot`
@@ -247,7 +367,7 @@ npm run typecheck              # tsc --noEmit, strict + noUncheckedIndexedAccess
 npm run lint                   # eslint, --max-warnings=0
 npm test                       # jest
 npm run check                  # all three
-cd android && ./gradlew test   # JUnit
+cd android && sh gradlew test   # JUnit
 ```
 
 ### Jest
@@ -256,18 +376,21 @@ Pure logic only — no device, no network. The agent depends on the `NativeBridg
 `LlmClient` *interfaces*, so `__tests__/fakes/FakeNativeBridge.ts` is a scriptable fake
 phone: set `screens` to a sequence of snapshots, read `calls` to assert what the agent did.
 
-Covered today:
+| Suite | Covers |
+| --- | --- |
+| `scenarios` | Every spoken scenario on `FakePhone`, success and failure |
+| `robustness` | One test per bug in AUDIT.md, recovery, commit and policy rules |
+| `voice` | Yes/no/stop parsing, confirmation, stop listener, languages, onboarding order |
+| `pipeline` | Trigger to teardown: keys, lock, language fallback, voice answers, Stop |
+| `agentLoop`, `safetyPolicy`, `toolDefinitions` | Loop, policy and parsing basics |
+| `progress` | Loop guard and the Despacito regression |
+| `vexyl` | Streaming engine against a server that behaves like VEXYL-STT |
+| `language` | Detection, English queries, verbatim messages, names across scripts, voices, commit words |
+| `theme` | WCAG AA for every colour pairing |
+| `azureLlmClient` | Request shape, adaptation, retries, errors, connection test |
+| `backgroundSpike`, `logger` | Spike judgement, redaction |
 
-- `backgroundSpike.test.ts` — the spike's pass/fail judgement (tick ratio, stall
-  detection, interval-scaled gap limit, reach) tested separately from its timing, plus
-  integration runs against the fake bridge including abort.
-- `logger.test.ts` — secret redaction, including that ordinary agent logs stay readable.
-
-Arriving with their milestones: SafetyPolicy keyword/package/staging rules, tool-call and
-plan parsing from malformed LLM JSON, `AzureLlmClient` request building and
-retry/backoff/error mapping against a mocked `fetch`, and `AgentLoop` end to end — success,
-replan after a failed sub-goal, loop detection, max steps, `ask_user`, user cancel, and
-stage → confirm → commit.
+A scripted model proves the code around the model, not that a real model chooses well.
 
 ### JUnit
 
@@ -275,7 +398,7 @@ Pure Kotlin logic, no Android runtime. `SnapshotBuilder` works against a `NodeSo
 interface precisely so its rules can be driven by trees written out in a test
 (`FakeNode.kt` supplies `wrapper`, `button`, `input` and `label` builders).
 
-Covered today (24 tests):
+Covered today:
 
 - `SnapshotBuilderTest` — relevance filtering (invisible, zero-size and wrapper nodes
   dropped; description-only and hint-only nodes kept), password redaction including the
@@ -287,12 +410,12 @@ Covered today (24 tests):
   `scrollableHint` signals.
 - `AwaazLogTest` — native-side secret redaction, mirroring the JS half.
 
-`DoublePressDetector` timing arrives with Milestone 7.
+- `AppMatcherTest` — spoken app names. `DoublePressDetectorTest` — trigger timing.
 
 ### Run a single test
 
 ```bash
 npx jest backgroundSpike                      # by filename
 npx jest -t "fails when the runtime stalled"  # by test name
-cd android && ./gradlew test --tests "com.awaaz.app.input.DoublePressDetectorTest"
+cd android && sh gradlew test --tests "com.awaaz.app.input.DoublePressDetectorTest"
 ```

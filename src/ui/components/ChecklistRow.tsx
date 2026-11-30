@@ -21,6 +21,14 @@ const STATE_MARK: Record<RowState, string> = {
   blocked: '!',
 };
 
+/** Said instead of the mark and its colour. */
+const STATE_WORD: Record<RowState, string> = {
+  done: 'Done',
+  pending: 'Needed',
+  optional: 'Optional',
+  blocked: 'Needs attention',
+};
+
 const STATE_COLOR: Record<RowState, string> = {
   done: colors.success,
   pending: colors.warning,
@@ -41,14 +49,22 @@ export function ChecklistRow({
 }: ChecklistRowProps): React.JSX.Element {
   return (
     <View style={styles.row}>
-      <View style={[styles.mark, { borderColor: STATE_COLOR[state] }]}>
+      <View
+        importantForAccessibility="no-hide-descendants"
+        style={[styles.mark, { borderColor: STATE_COLOR[state] }]}
+      >
         <Text style={[styles.markText, { color: STATE_COLOR[state] }]}>
           {STATE_MARK[state]}
         </Text>
       </View>
       <View style={styles.body}>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.description}>{description}</Text>
+        <View
+          accessible
+          accessibilityLabel={`${title}. ${STATE_WORD[state]}. ${description}`}
+        >
+          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.description}>{description}</Text>
+        </View>
         {state !== 'done' && actionLabel && onAction ? (
           <Button
             label={actionLabel}
@@ -93,7 +109,6 @@ const styles = StyleSheet.create({
   description: {
     ...typography.small,
     color: colors.textMuted,
-    lineHeight: 17,
   },
   action: {
     alignSelf: 'flex-start',

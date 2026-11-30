@@ -67,6 +67,10 @@ export type LlmErrorKind =
   | 'overloaded'
   /** The deployment rejected tools, or returned no tool call when one was required. */
   | 'toolsUnsupported'
+  /** The deployment refuses image input. */
+  | 'visionUnsupported'
+  /** Azure refused the shape of the request; `detail` has its reason. */
+  | 'badRequest'
   /** Azure's content filter blocked the prompt or the completion. */
   | 'contentFilter'
   /** No network, DNS failure, TLS failure. */
@@ -81,15 +85,30 @@ export type LlmErrorKind =
 
 /** An LLM failure the agent can branch on and the UI can explain. */
 export class LlmError extends Error {
+  /** Seconds the server asked us to wait. */
+  readonly retryAfterSeconds: number | undefined;
+  /** Optional request parameter the deployment refused. */
+  readonly rejectedParameter: string | undefined;
+  /** The server's own words. For Settings only: never log or speak it. */
+  readonly detail: string | undefined;
+
   constructor(
     readonly kind: LlmErrorKind,
     message: string,
     /** HTTP status, when there was one. */
     readonly status?: number,
-    options?: { cause?: unknown },
+    options: {
+      cause?: unknown;
+      retryAfterSeconds?: number;
+      rejectedParameter?: string;
+      detail?: string;
+    } = {},
   ) {
-    super(message, options);
+    super(message, { cause: options.cause });
     this.name = 'LlmError';
+    this.retryAfterSeconds = options.retryAfterSeconds;
+    this.rejectedParameter = options.rejectedParameter;
+    this.detail = options.detail;
   }
 
   /** True when retrying the identical request might work. */

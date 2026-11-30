@@ -16,10 +16,14 @@ const EVENTS = {
   stopRequested: 'awaaz:stopRequested',
   confirmationResult: 'awaaz:confirmationResult',
   sttReady: 'awaaz:sttReady',
-  sttLevel: 'awaaz:sttLevel',
+  audioChunk: 'awaaz:audioChunk',
+  audioError: 'awaaz:audioError',
+  ttsStart: 'awaaz:ttsStart',
+  callButton: 'awaaz:callButton',
   sttEnd: 'awaaz:sttEnd',
   sttPartial: 'awaaz:sttPartial',
   sttFinal: 'awaaz:sttFinal',
+  sttLanguage: 'awaaz:sttLanguage',
   sttError: 'awaaz:sttError',
 } as const;
 
@@ -34,6 +38,8 @@ export interface AccessibilityConnectionEvent {
 
 export interface TriggerEvent {
   readonly source: TriggerSource;
+  /** When the gesture completed, device clock. */
+  readonly at?: number;
 }
 
 export interface StopRequestedEvent {
@@ -46,17 +52,29 @@ export interface ConfirmationResultEvent {
   readonly reason?: string;
 }
 
-export interface SttTextEvent {
-  readonly text: string;
+/** Which listening session an event belongs to. */
+export interface SttSessionEvent {
+  readonly session: number;
 }
 
-export interface SttLevelEvent {
-  /** Microphone level in dB, as the recogniser reports it. */
-  readonly level: number;
+export interface SttTextEvent extends SttSessionEvent {
+  readonly text: string;
+  /** Finals only; -1 when the recogniser does not say. */
+  readonly confidence?: number;
+}
+
+export interface AudioChunkEvent extends SttSessionEvent {
+  /** Base64 PCM: 16 kHz, mono, 16-bit little-endian. */
+  readonly data: string;
+}
+
+export interface AudioErrorEvent extends SttSessionEvent {
+  readonly code: 'AUDIO' | 'CALL_SILENT';
 }
 
 /** Recognition failed. `code` is stable; `message` is for the user. */
 export interface SttErrorEvent {
+  readonly session?: number;
   readonly code:
     | 'AUDIO'
     | 'CLIENT'
@@ -66,6 +84,14 @@ export interface SttErrorEvent {
     | 'BUSY'
     | 'SERVER'
     | 'NO_RECOGNIZER'
+    /** In a call: every audio source was silenced by Android. */
+    | 'CALL_SILENT'
+    /** In a call: this Android version cannot feed the recogniser our own audio. */
+    | 'CALL_UNSUPPORTED'
+    /** A streaming engine could not be reached or lost its connection. */
+    | 'ENGINE'
+    /** The recogniser does not know this language, or has not downloaded it. */
+    | 'LANGUAGE'
     | 'START_FAILED'
     | 'UNKNOWN';
   readonly message: string;
@@ -111,19 +137,44 @@ export function onConfirmationResult(
 }
 
 /** The recogniser is open and listening. */
-export function onSttReady(handler: () => void): Unsubscribe {
+export function onSttReady(
+  handler: (event: SttSessionEvent) => void,
+): Unsubscribe {
   return subscribe(EVENTS.sttReady, handler);
 }
 
-/** Microphone level, for the listening indicator. */
-export function onSttLevel(
-  handler: (event: SttLevelEvent) => void,
+export function onAudioChunk(
+  handler: (event: AudioChunkEvent) => void,
 ): Unsubscribe {
-  return subscribe(EVENTS.sttLevel, handler);
+  return subscribe(EVENTS.audioChunk, handler);
+}
+
+export function onAudioError(
+  handler: (event: AudioErrorEvent) => void,
+): Unsubscribe {
+  return subscribe(EVENTS.audioError, handler);
+}
+
+/** A sentence became audible, `ms` after it was requested. */
+export function onTtsStart(
+  handler: (event: { readonly ms: number }) => void,
+): Unsubscribe {
+  return subscribe(EVENTS.ttsStart, handler);
+}
+
+/** The user pressed a button on the in-call card. */
+export function onCallButton(
+  handler: (event: {
+    readonly action: 'end' | 'mute' | 'speaker_on' | 'close';
+  }) => void,
+): Unsubscribe {
+  return subscribe(EVENTS.callButton, handler);
 }
 
 /** The user stopped speaking; a final result should follow shortly. */
-export function onSttEnd(handler: () => void): Unsubscribe {
+export function onSttEnd(
+  handler: (event: SttSessionEvent) => void,
+): Unsubscribe {
   return subscribe(EVENTS.sttEnd, handler);
 }
 
@@ -132,6 +183,13 @@ export function onSttPartial(
   handler: (event: SttTextEvent) => void,
 ): Unsubscribe {
   return subscribe(EVENTS.sttPartial, handler);
+}
+
+/** The recogniser is confident which language it is hearing. */
+export function onSttLanguage(
+  handler: (event: SttSessionEvent & { readonly locale: string }) => void,
+): Unsubscribe {
+  return subscribe(EVENTS.sttLanguage, handler);
 }
 
 /** The finished transcript. */

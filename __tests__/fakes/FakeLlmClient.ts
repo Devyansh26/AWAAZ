@@ -79,14 +79,34 @@ export function planCall(
     goal: string;
     targetApp?: string;
     sensitive?: boolean;
+    kind?: string;
+    expect?: string[];
+    wantOn?: boolean;
+    searchQueryEnglish?: string;
+    contactName?: string;
+    messageBody?: string;
+    messageTranslated?: boolean;
   }[],
-  extra: { language?: string; summary?: string } = {},
+  extra: {
+    language?: string;
+    replyLanguage?: string;
+    intent?: string;
+    searchQueryEnglish?: string;
+    appNameEnglish?: string;
+    contactName?: string;
+    messageBody?: string;
+  } = {},
 ): ScriptedCall {
   return {
     name: 'submit_plan',
     args: {
-      language: extra.language ?? 'en',
-      summary: extra.summary ?? 'test plan',
+      detectedLanguage: extra.language ?? 'en',
+      replyLanguage: extra.replyLanguage ?? extra.language ?? 'en',
+      intentEnglish: extra.intent ?? 'test plan',
+      searchQueryEnglish: extra.searchQueryEnglish,
+      appNameEnglish: extra.appNameEnglish,
+      contactName: extra.contactName,
+      messageBody: extra.messageBody,
       subGoals,
     },
   };

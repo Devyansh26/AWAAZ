@@ -48,9 +48,10 @@ class DoublePressDetector(
    */
   fun onPress(): Gesture {
     val timestamp = now()
-    // Forget presses that are too old to be part of the current gesture.
-    while (pressTimes.isNotEmpty() && timestamp - pressTimes.first() > windowMs) {
-      pressTimes.removeFirst()
+    // The window is the gap between presses, not the length of the whole gesture: three
+    // presses in 400 ms is more than many older hands can manage.
+    if (pressTimes.isNotEmpty() && timestamp - pressTimes.last() > windowMs) {
+      reset()
     }
     pressTimes.addLast(timestamp)
 

@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { SYSTEM_CONTROLS } from '../native/types';
+import { SCENARIO_KINDS } from './messages';
+import type { NodeIdentity } from './screen';
+import type { Timings } from './timings';
 
 /**
  * Everything the model is allowed to say, as zod schemas.
@@ -12,7 +16,7 @@ import { z } from 'zod';
 
 export const subGoalSchema = z.object({
   id: z.number().int().positive(),
-  /** What this step achieves, in one line. */
+  /** What this step achieves, in one line of English. */
   goal: z.string().min(1).max(300),
   /** Best guess at which app does it; the agent may discover otherwise. */
   targetApp: z.string().max(80).optional().default(''),
@@ -20,15 +24,38 @@ export const subGoalSchema = z.object({
   dependsOn: z.array(z.number().int().positive()).optional().default([]),
   /** True when finishing this step sends, books, pays, posts or deletes something. */
   sensitive: z.boolean().optional().default(false),
+  /** Selects the done-criteria and the spoken failure message. */
+  kind: z.enum(SCENARIO_KINDS).optional().default('other'),
+  /** Any one of these visible on screen proves success, e.g. "6:00". */
+  expect: z.array(z.string().min(1).max(80)).max(6).optional().default([]),
+  /** `toggle`: the state the user asked for. */
+  wantOn: z.boolean().optional(),
+  /** What to type into a search box or address bar. Always English, in Latin letters. */
+  searchQueryEnglish: z.string().min(1).max(200).optional(),
+  /** Who it is for, exactly as the user said it. */
+  contactName: z.string().min(1).max(80).optional(),
+  /** The same name in Latin letters: contacts may be saved either way. */
+  contactNameLatin: z.string().min(1).max(80).optional(),
+  /** Words dictated to a person, exactly as said. Absent when they must be composed. */
+  messageBody: z.string().min(1).max(1000).optional(),
+  /** The user asked for the message to be translated, so it differs from what they said. */
+  messageTranslated: z.boolean().optional(),
 });
 
 export type SubGoal = z.infer<typeof subGoalSchema>;
 
 export const planSchema = z.object({
-  /** The language the user spoke, so replies come back in it. */
-  language: z.string().max(40).optional().default('en'),
-  /** One-line restatement of the whole task, for the overlay and the logs. */
-  summary: z.string().max(300).optional().default(''),
+  /** The language the user spoke. */
+  detectedLanguage: z.string().max(40).optional().default(''),
+  /** The language to answer in: the one spoken, unless they asked for another. */
+  replyLanguage: z.string().max(40).optional().default(''),
+  /** What the user wants, in English. */
+  intentEnglish: z.string().max(400).optional().default(''),
+  // For the common single-step request; copied into the sub-goal they belong to.
+  searchQueryEnglish: z.string().min(1).max(200).optional(),
+  appNameEnglish: z.string().min(1).max(80).optional(),
+  contactName: z.string().min(1).max(80).optional(),
+  messageBody: z.string().min(1).max(1000).optional(),
   subGoals: z.array(subGoalSchema).min(1).max(8),
 });
 
@@ -108,6 +135,11 @@ export const finishArgs = z.object({
   summary: z.string().min(1).max(400),
 });
 
+/** Device state no app screen exposes; everything here is reversible. */
+export const systemControlArgs = z.object({
+  control: z.enum(SYSTEM_CONTROLS),
+});
+
 export const requestScreenshotArgs = z.object({
   reason: z.string().max(200).optional().default(''),
 });
@@ -125,6 +157,7 @@ export type AgentAction =
   | { kind: 'back'; args: Record<string, never> }
   | { kind: 'home'; args: Record<string, never> }
   | { kind: 'wait'; args: z.infer<typeof waitArgs> }
+  | { kind: 'system_control'; args: z.infer<typeof systemControlArgs> }
   | { kind: 'request_screenshot'; args: z.infer<typeof requestScreenshotArgs> }
   | { kind: 'remember'; args: z.infer<typeof rememberArgs> }
   | { kind: 'ask_user'; args: z.infer<typeof askUserArgs> }
@@ -144,6 +177,12 @@ export interface StagedAction {
   /** Snapshot the commit node belongs to; a later screen invalidates it. */
   readonly snapshotId: number;
   readonly packageName: string;
+  /** The control itself, so the commit taps that one and nothing similar. */
+  readonly target?: NodeIdentity;
+  /** What else was on screen; the commit refuses to act on a different one. */
+  readonly labels: readonly string[];
+  /** Field contents being committed. They must be unchanged. */
+  readonly drafts: readonly string[];
 }
 
 /** One entry in the compressed history the model sees each step. */
@@ -170,6 +209,9 @@ export type RunOutcome =
 
 export interface RunResult {
   readonly outcome: RunOutcome;
+  readonly timings?: Timings;
+  /** Language the replies are in, for choosing a voice. */
+  readonly language: string;
   /** Shown to the user and spoken, in their language. */
   readonly message: string;
   readonly plan: readonly SubGoalProgress[];

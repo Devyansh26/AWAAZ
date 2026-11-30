@@ -57,22 +57,61 @@ export interface Spec extends TurboModule {
   home(): Promise<CodegenTypes.UnsafeObject>;
   recents(): Promise<CodegenTypes.UnsafeObject>;
   openNotifications(): Promise<CodegenTypes.UnsafeObject>;
+  systemControl(control: string): Promise<CodegenTypes.UnsafeObject>;
+  /** Result shape: `{ value: string | null }`. */
+  takeScreenshot(): Promise<CodegenTypes.UnsafeObject>;
   wait(ms: number): Promise<CodegenTypes.UnsafeObject>;
+  awaitSettled(
+    sinceMs: number,
+    changeMs: number,
+    quietMs: number,
+    maxMs: number,
+  ): Promise<CodegenTypes.UnsafeObject>;
+  isInCall(): Promise<boolean>;
+  muteCallForCommand(): Promise<boolean>;
+  restoreCallMic(): Promise<boolean>;
+  /** `name`: `CallAction`. */
+  callAction(name: string): Promise<CodegenTypes.UnsafeObject>;
+  overlayShowCallControls(
+    title: string,
+    end: string,
+    mute: string,
+    speaker: string,
+    close: string,
+  ): Promise<boolean>;
+  startAudioStream(session: number, inCall: boolean): Promise<boolean>;
+  stopAudioStream(session: number): Promise<boolean>;
   waitForUiChange(timeoutMs: number): Promise<CodegenTypes.UnsafeObject>;
 
   // --- Overlay ----------------------------------------------------------------
   // Native Views, so the panel survives the RN activity going to the background.
   overlayShow(): Promise<boolean>;
-  /** `state`: `{status?, transcript?, plan?: {text, state}[]}`. */
+  /** `state`: `OverlayState`. */
   overlayUpdate(state: CodegenTypes.UnsafeObject): Promise<boolean>;
   /** Shows the single confirmation card; the answer arrives as an event. */
-  overlayShowConfirmation(title: string, body: string): Promise<boolean>;
+  overlayShowConfirmation(
+    title: string,
+    body: string,
+    confirmLabel: string,
+    cancelLabel: string,
+  ): Promise<boolean>;
+  overlayHideConfirmation(): Promise<boolean>;
   overlayHide(): Promise<boolean>;
 
   // --- Voice ------------------------------------------------------------------
-  startListening(locale: string, preferOffline: boolean): Promise<boolean>;
-  stopListening(): Promise<boolean>;
+  startListening(
+    locale: string,
+    preferOffline: boolean,
+    session: number,
+    inCall: boolean,
+    detectLanguage: boolean,
+  ): Promise<boolean>;
+  stopListening(session: number): Promise<boolean>;
   speak(text: string, locale: string): Promise<boolean>;
+  /** Result shape: `VoiceLanguages`. */
+  voiceLanguages(): Promise<CodegenTypes.UnsafeObject>;
+  /** Result shape: `VoiceSupport`. */
+  checkVoice(locale: string): Promise<CodegenTypes.UnsafeObject>;
   stopSpeaking(): Promise<boolean>;
 
   // --- Triggers ---------------------------------------------------------------

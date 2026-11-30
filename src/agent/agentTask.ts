@@ -2,7 +2,7 @@ import { AwaazNative } from '../native/AwaazNative';
 import type { AgentTaskPayload } from '../native/types';
 import { logger } from '../util/logger';
 import { runBackgroundSpike } from './backgroundSpike';
-import { runPipeline } from './runPipeline';
+import { isPipelineActive, runPipeline } from './runPipeline';
 
 /**
  * Entry point of the Headless JS task `AwaazAgentTask`, registered in `index.js` and
@@ -29,8 +29,13 @@ export async function awaazAgentTask(payload: AgentTaskPayload): Promise<void> {
         break;
       }
       case 'run':
+        if (isPipelineActive()) {
+          logger.info('A run is already in progress; trigger ignored');
+          break;
+        }
         await runPipeline({
           source: payload.source ?? 'volume',
+          ...(payload.triggeredAt ? { triggeredAt: payload.triggeredAt } : {}),
           ...(payload.task ? { task: payload.task } : {}),
         });
         break;

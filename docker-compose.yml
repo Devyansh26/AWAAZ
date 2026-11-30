@@ -1,0 +1,85 @@
+# See "Run with Docker" in README.md. No service needs a secret.
+#
+# Each service mounts a list of paths rather than the whole project, so .env and anything else
+# private is not merely ignored by a container but absent from it.
+name: awaaz
+
+services:
+  check:
+    build: { context: ., target: check }
+    volumes:
+      - ./package.json:/src/package.json:ro
+      - ./package-lock.json:/src/package-lock.json:ro
+      - ./tsconfig.json:/src/tsconfig.json:ro
+      - ./babel.config.js:/src/babel.config.js:ro
+      - ./metro.config.js:/src/metro.config.js:ro
+      - ./jest.config.js:/src/jest.config.js:ro
+      - ./app.json:/src/app.json:ro
+      - ./index.js:/src/index.js:ro
+      - ./.eslintrc.js:/src/.eslintrc.js:ro
+      - ./.prettierrc.js:/src/.prettierrc.js:ro
+      - ./.watchmanconfig:/src/.watchmanconfig:ro
+      - ./src:/src/src:ro
+      - ./__tests__:/src/__tests__:ro
+      - ./__mocks__:/src/__mocks__:ro
+      - ./android:/src/android:ro
+      - ./docker:/src/docker:ro
+      - npm-cache:/root/.npm
+
+  android-build:
+    build: { context: ., target: android }
+    environment:
+      # One or more ABIs separated by commas, or "all".
+      AWAAZ_ABIS: ${AWAAZ_ABIS:-arm64-v8a}
+      GRADLE_USER_HOME: /gradle
+      HOST_UID: ${HOST_UID:-1000}
+      HOST_GID: ${HOST_GID:-1000}
+    volumes:
+      - ./package.json:/src/package.json:ro
+      - ./package-lock.json:/src/package-lock.json:ro
+      - ./tsconfig.json:/src/tsconfig.json:ro
+      - ./babel.config.js:/src/babel.config.js:ro
+      - ./metro.config.js:/src/metro.config.js:ro
+      - ./jest.config.js:/src/jest.config.js:ro
+      - ./app.json:/src/app.json:ro
+      - ./index.js:/src/index.js:ro
+      - ./.eslintrc.js:/src/.eslintrc.js:ro
+      - ./.prettierrc.js:/src/.prettierrc.js:ro
+      - ./.watchmanconfig:/src/.watchmanconfig:ro
+      - ./src:/src/src:ro
+      - ./__tests__:/src/__tests__:ro
+      - ./__mocks__:/src/__mocks__:ro
+      - ./android:/src/android:ro
+      - ./docker:/src/docker:ro
+      - ./dist:/out
+      - npm-cache:/root/.npm
+      - gradle-cache:/gradle
+
+  metro:
+    build: { context: ., target: metro }
+    volumes:
+      - ./package.json:/src/package.json:ro
+      - ./package-lock.json:/src/package-lock.json:ro
+      - ./tsconfig.json:/src/tsconfig.json:ro
+      - ./babel.config.js:/src/babel.config.js:ro
+      - ./metro.config.js:/src/metro.config.js:ro
+      - ./jest.config.js:/src/jest.config.js:ro
+      - ./app.json:/src/app.json:ro
+      - ./index.js:/src/index.js:ro
+      - ./.eslintrc.js:/src/.eslintrc.js:ro
+      - ./.prettierrc.js:/src/.prettierrc.js:ro
+      - ./.watchmanconfig:/src/.watchmanconfig:ro
+      - ./src:/src/src:ro
+      - ./__tests__:/src/__tests__:ro
+      - ./__mocks__:/src/__mocks__:ro
+      - ./android:/src/android:ro
+      - ./docker:/src/docker:ro
+      - npm-cache:/root/.npm
+    ports:
+      - "127.0.0.1:${METRO_PORT:-8081}:8081"
+    # Only when asked for: `docker compose up` must not take port 8081 unexpectedly.
+    profiles: [metro]
+
+volumes:
+  npm-cache:
+  gradle-cache:

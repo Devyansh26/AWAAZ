@@ -1,6 +1,7 @@
 import type {
   ActionResult,
   AgentTaskPayload,
+  CallAction,
   NativeBridge,
   NativeStatus,
   OverlayState,
@@ -8,7 +9,10 @@ import type {
   ScrollDirection,
   SettingsKind,
   SnapshotOptions,
+  SystemControl,
   UiNode,
+  VoiceLanguages,
+  VoiceSupport,
 } from '../../src/native/types';
 
 /**
@@ -37,6 +41,7 @@ export class FakeNativeBridge implements NativeBridge {
     overlay: true,
     batteryExempt: false,
     pipelineRunning: false,
+    deviceLocked: false,
     sdkInt: 34,
     manufacturer: 'FakeCo',
   };
@@ -104,8 +109,15 @@ export class FakeNativeBridge implements NativeBridge {
    */
   actionResults: Partial<Record<string, ActionResult>> = {};
 
+  /** One-off results, consumed in order before [actionResults]. */
+  queuedResults: Partial<Record<string, ActionResult[]>> = {};
+
   /** Returns the scripted result for [method], or a generic success. */
   private actionResult(method: string): ActionResult {
+    const queued = this.queuedResults[method]?.shift();
+    if (queued) {
+      return queued;
+    }
     return (
       this.actionResults[method] ?? { success: true, message: `fake ${method}` }
     );
@@ -177,6 +189,25 @@ export class FakeNativeBridge implements NativeBridge {
     return this.actionResult('openNotifications');
   }
 
+  async systemControl(control: SystemControl): Promise<ActionResult> {
+    this.record('systemControl', control);
+    return (
+      this.actionResults.systemControl ?? {
+        success: true,
+        message: `fake ${control}`,
+        verified: true,
+      }
+    );
+  }
+
+  /** What `takeScreenshot` returns. */
+  screenshot: string | null = null;
+
+  async takeScreenshot(): Promise<string | null> {
+    this.record('takeScreenshot');
+    return this.screenshot;
+  }
+
   async wait(ms: number): Promise<ActionResult> {
     this.record('wait', ms);
     return this.actionResult('wait');
@@ -205,6 +236,11 @@ export class FakeNativeBridge implements NativeBridge {
     return true;
   }
 
+  async overlayHideConfirmation(): Promise<boolean> {
+    this.record('overlayHideConfirmation');
+    return true;
+  }
+
   async overlayHide(): Promise<boolean> {
     this.record('overlayHide');
     return true;
@@ -212,20 +248,103 @@ export class FakeNativeBridge implements NativeBridge {
 
   async startListening(
     locale: string,
-    preferOffline?: boolean,
+    preferOffline: boolean,
+    session: number,
+    inCall: boolean,
+    detectLanguage: boolean,
   ): Promise<boolean> {
-    this.record('startListening', locale, preferOffline);
+    this.record(
+      'startListening',
+      locale,
+      preferOffline,
+      session,
+      inCall,
+      detectLanguage,
+    );
     return true;
   }
 
-  async stopListening(): Promise<boolean> {
-    this.record('stopListening');
+  async stopListening(session: number): Promise<boolean> {
+    this.record('stopListening', session);
+    return true;
+  }
+
+  async awaitSettled(sinceMs: number): Promise<ActionResult> {
+    this.record('awaitSettled', sinceMs);
+    return { success: true, message: 'settled' };
+  }
+
+  /** A call in progress, and what the phone allows during it. */
+  call = { active: false, canMute: true, muted: false };
+
+  private micToRestore: boolean | null = null;
+
+  async isInCall(): Promise<boolean> {
+    return this.call.active;
+  }
+
+  async muteCallForCommand(): Promise<boolean> {
+    this.record('muteCallForCommand');
+    if (!this.call.canMute) {
+      return false;
+    }
+    this.micToRestore ??= this.call.muted;
+    this.call.muted = true;
+    return true;
+  }
+
+  async restoreCallMic(): Promise<boolean> {
+    this.record('restoreCallMic');
+    if (this.micToRestore !== null) {
+      this.call.muted = this.micToRestore;
+      this.micToRestore = null;
+    }
+    return true;
+  }
+
+  async callAction(action: CallAction): Promise<ActionResult> {
+    this.record('callAction', action);
+    const result = this.actionResult('callAction');
+    if (result.success && action === 'end') {
+      this.call.active = false;
+    }
+    if (result.success && (action === 'mute' || action === 'unmute')) {
+      this.micToRestore = null;
+      this.call.muted = action === 'mute';
+    }
+    return result;
+  }
+
+  async overlayShowCallControls(title: string): Promise<boolean> {
+    this.record('overlayShowCallControls', title);
+    return true;
+  }
+
+  async startAudioStream(session: number, inCall: boolean): Promise<boolean> {
+    this.record('startAudioStream', session, inCall);
+    return true;
+  }
+
+  async stopAudioStream(session: number): Promise<boolean> {
+    this.record('stopAudioStream', session);
     return true;
   }
 
   async speak(text: string, locale: string): Promise<boolean> {
     this.record('speak', text, locale);
     return true;
+  }
+
+  /** Languages with no voice on this phone. */
+  missingVoices: string[] = [];
+
+  async checkVoice(locale: string): Promise<VoiceSupport> {
+    this.record('checkVoice', locale);
+    return { tts: !this.missingVoices.includes(locale) };
+  }
+
+  async voiceLanguages(): Promise<VoiceLanguages> {
+    return { heardOffline: ['hi-IN'], heardOnline: null, spoken: ['hi-IN'] };
   }
 
   async stopSpeaking(): Promise<boolean> {

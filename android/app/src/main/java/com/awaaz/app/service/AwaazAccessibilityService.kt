@@ -4,8 +4,12 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.awaaz.app.bridge.AwaazEventBus
+import com.awaaz.app.call.CallController
 import com.awaaz.app.input.DoublePressDetector
+import com.awaaz.app.overlay.OverlayController
 import com.awaaz.app.screen.Bounds
 import com.awaaz.app.screen.UiTreeReader
 import com.awaaz.app.util.AwaazLog
@@ -25,7 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * not bound the service (not yet enabled, just revoked, or killed under memory pressure).
  * JS is told about every transition so the UI can never claim Awaaz is ready when it is not.
  *
- * Key-event interception (double Volume-Down trigger) lands in Milestone 7.
+ * It also watches the volume key for the double-press trigger.
  */
 class AwaazAccessibilityService : AccessibilityService() {
 
@@ -69,6 +73,8 @@ class AwaazAccessibilityService : AccessibilityService() {
     super.onServiceConnected()
     _instance.value = this
     detector.reset()
+    // Repairs a mute left behind by a crash.
+    CallController.restore(this)
     AwaazLog.i("AccessibilityService connected")
     AwaazEventBus.emit(
         AwaazEventBus.EVENT_ACCESSIBILITY_CONNECTION,
@@ -78,6 +84,8 @@ class AwaazAccessibilityService : AccessibilityService() {
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     val type = event?.eventType ?: return
+    // Awaaz's own overlay updates constantly and says nothing about the app underneath.
+    if (event.packageName == packageName) return
     if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
         type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
         type == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
@@ -105,19 +113,30 @@ class AwaazAccessibilityService : AccessibilityService() {
   override fun onKeyEvent(event: KeyEvent?): Boolean {
     if (event == null || !triggerEnabled) return false
     if (event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
-    // Act on release: acting on the down event would fire during a long press used for
-    // the OEM's own shortcuts.
-    if (event.action != KeyEvent.ACTION_UP) return false
+    // A press is consumed whole or not at all. Swallowing only the release would leave the
+    // system believing the key is still held, and the volume would run down by itself.
+    if (event.action == KeyEvent.ACTION_UP) {
+      return consumingPress.also { consumingPress = false }
+    }
+    if (event.repeatCount > 0) return consumingPress
+    consumingPress = onVolumePress()
+    return consumingPress
+  }
+
+  /** The release belonging to a consumed press must be consumed too. */
+  private var consumingPress = false
+
+  private fun onVolumePress(): Boolean {
 
     return when (detector.onPress()) {
       DoublePressDetector.Gesture.DOUBLE -> {
         AwaazLog.i("Volume double-press: trigger")
-        AwaazEventBus.emit(AwaazEventBus.EVENT_TRIGGER, mapOf("source" to "volume"))
+        RunLauncher.trigger(this, "volume")
         true
       }
       DoublePressDetector.Gesture.TRIPLE -> {
         AwaazLog.i("Volume triple-press: stop")
-        AwaazEventBus.emit(AwaazEventBus.EVENT_STOP_REQUESTED, mapOf("source" to "keys"))
+        RunLauncher.stop(this, "keys")
         true
       }
       DoublePressDetector.Gesture.NONE -> false
@@ -151,6 +170,26 @@ class AwaazAccessibilityService : AccessibilityService() {
   }
 
   /**
+   * Root of the app the user is in.
+   *
+   * Touching Awaaz's overlay, or exploring it with TalkBack, makes the overlay the active
+   * window. The app underneath is still the one being operated.
+   */
+  fun appRoot(): AccessibilityNodeInfo? {
+    val active = rootInActiveWindow
+    if (active != null && active.packageName != packageName) return active
+    val app =
+        runCatching {
+              windows
+                  .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                  .maxByOrNull { it.layer }
+                  ?.root
+            }
+            .getOrNull()
+    return app ?: active
+  }
+
+  /**
    * Title of the focused window, which is the closest thing to a screen name an
    * accessibility service can see — the real activity name is not exposed.
    */
@@ -170,6 +209,7 @@ class AwaazAccessibilityService : AccessibilityService() {
   private fun markDisconnected(reason: String) {
     if (_instance.value === this) {
       _instance.value = null
+      OverlayController.get(this).onServiceGone()
     }
     // Node handles belong to a service that no longer exists; holding them would let a
     // later action resolve against a dead window.

@@ -1,5 +1,5 @@
 import type { NavigationProp } from '@react-navigation/native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AppState,
@@ -11,16 +11,18 @@ import {
   View,
 } from 'react-native';
 import { startRun } from '../../agent/triggerListener';
-import { AZURE_API_KEY_SECRET } from '../../data/AgentConfig';
+import { deviceLanguage } from '../../agent/language';
+import { messagesFor } from '../../agent/messages';
+import { AZURE_API_KEY_SECRET, requiresApiKey } from '../../data/AgentConfig';
 import { readRuns, type RunRecord } from '../../data/runHistory';
 import { isReadyToRun, useStatusStore } from '../../data/statusStore';
 import { useSettingsStore } from '../../data/settingsStore';
-import { AwaazNative, nativeErrorMessage } from '../../native/AwaazNative';
+import { AwaazNative } from '../../native/AwaazNative';
 import { logger } from '../../util/logger';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { RunCard } from '../components/RunCard';
-import { colors, radius, spacing, typography } from '../theme';
+import { colors, glow, radius, spacing, typography } from '../theme';
 import type { RootStackParamList } from '../navigation';
 
 /** How often Home re-reads the run log while a run is in flight. */
@@ -48,14 +50,26 @@ export function HomeScreen(): React.JSX.Element {
 
   const running = status?.pipelineRunning ?? false;
 
-  useEffect(() => {
-    void AwaazNative.hasSecret(AZURE_API_KEY_SECRET).then(setHasKey);
-  }, []);
+  const refreshStatus = useStatusStore(state => state.refresh);
+  const m = messagesFor(deviceLanguage());
+
+  // On every return, not once: the key is usually added on another screen.
+  useFocusEffect(
+    useCallback(() => {
+      AwaazNative.hasSecret(AZURE_API_KEY_SECRET)
+        .then(saved => setHasKey(saved || !requiresApiKey(settings)))
+        .catch(() => undefined);
+    }, [settings]),
+  );
 
   // The run writes its record from the Headless JS task, which may be a different JS
   // runtime, so the screen polls rather than subscribing.
   useEffect(() => {
-    const refresh = (): void => setRuns(readRuns());
+    const refresh = (): void => {
+      setRuns(readRuns());
+      // Whether a run is in progress is native state; without this Stop never appears.
+      void refreshStatus();
+    };
     const timer = setInterval(refresh, RUN_POLL_MS);
     const appState = AppState.addEventListener('change', next => {
       if (next === 'active') {
@@ -66,21 +80,24 @@ export function HomeScreen(): React.JSX.Element {
       clearInterval(timer);
       appState.remove();
     };
-  }, []);
+  }, [refreshStatus]);
 
-  const start = useCallback(async (task?: string) => {
-    setStarting(true);
-    setError(null);
-    try {
-      await startRun(task ? 'text' : 'app', task);
-      setCommand('');
-    } catch (startError) {
-      logger.warn('Could not start a run', startError);
-      setError(nativeErrorMessage(startError));
-    } finally {
-      setStarting(false);
-    }
-  }, []);
+  const start = useCallback(
+    async (task?: string) => {
+      setStarting(true);
+      setError(null);
+      try {
+        await startRun(task ? 'text' : 'app', task);
+        setCommand('');
+      } catch (startError) {
+        logger.warn('Could not start a run', startError);
+        setError(m.errors.other);
+      } finally {
+        setStarting(false);
+      }
+    },
+    [m],
+  );
 
   const stop = useCallback(async () => {
     await AwaazNative.stopAgentTask().catch(stopError =>
@@ -95,7 +112,9 @@ export function HomeScreen(): React.JSX.Element {
       keyboardShouldPersistTaps="handled"
     >
       <View style={styles.header}>
-        <Text style={styles.wordmark}>Awaaz</Text>
+        <Text accessibilityRole="header" style={styles.wordmark}>
+          Awaaz
+        </Text>
         <Text style={styles.tagline}>
           Double-press Volume Down from anywhere, then just say what you want.
         </Text>
@@ -115,10 +134,7 @@ export function HomeScreen(): React.JSX.Element {
 
       {!hasKey ? (
         <Card style={styles.warnCard}>
-          <Text style={styles.warn}>
-            No Azure API key yet. Awaaz can see and tap, but it cannot think
-            without one.
-          </Text>
+          <Text style={styles.warn}>{m.noKey}</Text>
           <Button
             label="Add API key"
             onPress={() => navigation.navigate('Settings')}
@@ -140,15 +156,19 @@ export function HomeScreen(): React.JSX.Element {
             pressed ? styles.talkPressed : null,
           ]}
         >
-          <Text style={styles.talkIcon}>{running ? '■' : '🎤'}</Text>
-          <Text style={styles.talkLabel}>
+          <Text importantForAccessibility="no" style={styles.talkIcon}>
+            {running ? '■' : '●'}
+          </Text>
+          <Text
+            style={[styles.talkLabel, running ? styles.talkLabelRunning : null]}
+          >
             {running ? 'Stop' : starting ? 'Starting…' : 'Talk'}
           </Text>
         </Pressable>
         <Text style={styles.hint}>
           {running
             ? 'A run is in progress. The overlay shows the plan; Stop is always available.'
-            : `Listening in ${settings.sttLocale}. Hindi, Hinglish and English all work.`}
+            : 'Speak in any language.'}
         </Text>
       </Card>
 
@@ -157,6 +177,7 @@ export function HomeScreen(): React.JSX.Element {
         subtitle="Same agent, no microphone — the quickest way to test a new task."
       >
         <TextInput
+          accessibilityLabel="Type what you want Awaaz to do"
           value={command}
           onChangeText={setCommand}
           placeholder="e.g. Chrome mein Delhi ka weather search karo"
@@ -172,7 +193,11 @@ export function HomeScreen(): React.JSX.Element {
             void start(command.trim());
           }}
         />
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {error ? (
+          <Text accessibilityLiveRegion="assertive" style={styles.error}>
+            {error}
+          </Text>
+        ) : null}
       </Card>
 
       <Card
@@ -226,28 +251,30 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
   header: { gap: spacing.xs, paddingTop: spacing.sm },
   wordmark: { ...typography.display, color: colors.text },
-  tagline: { ...typography.body, color: colors.textMuted, lineHeight: 20 },
+  tagline: { ...typography.body, color: colors.textMuted },
   warnCard: { borderColor: colors.warning },
-  warn: { ...typography.body, color: colors.warning, lineHeight: 20 },
+  warn: { ...typography.body, color: colors.warning },
   talk: {
     alignSelf: 'center',
-    width: 160,
-    height: 160,
-    borderRadius: 80,
+    minWidth: 220,
+    minHeight: 220,
+    padding: spacing.lg,
+    borderRadius: radius.pill,
     backgroundColor: colors.accent,
+    ...glow,
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.xs,
   },
-  talkRunning: { backgroundColor: colors.danger },
+  talkRunning: { backgroundColor: colors.dangerSurface },
   talkPressed: { opacity: 0.8 },
-  talkIcon: { fontSize: 44 },
-  talkLabel: { ...typography.subtitle, color: colors.text },
+  talkIcon: { fontSize: 56 },
+  talkLabel: { ...typography.title, color: colors.onAccent },
+  talkLabelRunning: { color: colors.onDanger },
   hint: {
     ...typography.small,
     color: colors.textMuted,
     textAlign: 'center',
-    lineHeight: 17,
   },
   input: {
     ...typography.body,
@@ -259,7 +286,7 @@ const styles = StyleSheet.create({
     minHeight: 72,
     textAlignVertical: 'top',
   },
-  error: { ...typography.small, color: colors.danger, lineHeight: 17 },
-  footerRow: { flexDirection: 'row', gap: spacing.sm },
+  error: { ...typography.small, color: colors.danger },
+  footerRow: { gap: spacing.sm },
   flex: { flex: 1 },
 });

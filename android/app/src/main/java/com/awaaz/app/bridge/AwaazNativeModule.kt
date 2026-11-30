@@ -5,17 +5,22 @@ import android.os.Handler
 import android.os.Looper
 import com.awaaz.app.actions.ActionExecutor
 import com.awaaz.app.actions.ActionResult
+import com.awaaz.app.actions.SystemControls
+import com.awaaz.app.call.CallController
 import com.awaaz.app.overlay.OverlayController
+import com.awaaz.app.screen.ScreenCapture
 import com.awaaz.app.screen.SnapshotBuilder
 import com.awaaz.app.screen.UiTreeReader
 import com.awaaz.app.security.SecureStore
 import com.awaaz.app.service.AwaazAccessibilityService
 import com.awaaz.app.service.AwaazAgentHeadlessService
 import com.awaaz.app.service.AwaazForegroundService
+import com.awaaz.app.service.RunLauncher
 import com.awaaz.app.spec.NativeAwaazSpec
 import com.awaaz.app.util.AwaazLog
 import com.awaaz.app.util.AwaazPermissions
 import com.awaaz.app.voice.AndroidSttController
+import com.awaaz.app.voice.PcmStreamer
 import com.awaaz.app.voice.TtsController
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -63,11 +68,13 @@ class AwaazNativeModule(reactContext: ReactApplicationContext) : NativeAwaazSpec
   private val mainHandler = Handler(Looper.getMainLooper())
 
   /** Native Views, so the panel keeps working while the RN activity is backgrounded. */
-  private val overlay by lazy { OverlayController(reactContext.applicationContext) }
+  private val overlay by lazy { OverlayController.get(reactContext.applicationContext) }
 
   private val stt by lazy { AndroidSttController(reactContext.applicationContext) }
 
-  private val tts by lazy { TtsController(reactContext.applicationContext) }
+  private val tts by lazy { TtsController.get(reactContext.applicationContext) }
+
+  private val pcm by lazy { PcmStreamer(reactContext.applicationContext) }
 
   init {
     AwaazEventBus.attach(reactContext)
@@ -84,7 +91,9 @@ class AwaazNativeModule(reactContext: ReactApplicationContext) : NativeAwaazSpec
       stt.destroy()
       overlay.hide()
     }
-    tts.shutdown()
+    tts.stop()
+    pcm.stop()
+    CallController.restore(reactApplicationContext)
     super.invalidate()
   }
 
@@ -238,9 +247,80 @@ class AwaazNativeModule(reactContext: ReactApplicationContext) : NativeAwaazSpec
         AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS, "Opened notifications")
   }
 
+  override fun systemControl(control: String, promise: Promise) = action(promise) {
+    SystemControls.perform(reactApplicationContext, control)
+  }
+
+  override fun takeScreenshot(promise: Promise) {
+    scope.launch {
+      val image = runCatching { ScreenCapture.capture() }.getOrNull()
+      promise.resolve(Arguments.makeNativeMap(mapOf("value" to image)))
+    }
+  }
+
   override fun wait(ms: Double, promise: Promise) = action(promise) {
     delay(ms.toLong().coerceIn(0L, 30_000L))
     ActionResult.ok("Waited ${ms.toLong()}ms.")
+  }
+
+  override fun awaitSettled(
+      sinceMs: Double,
+      changeMs: Double,
+      quietMs: Double,
+      maxMs: Double,
+      promise: Promise,
+  ) = action(promise) {
+    ActionExecutor.awaitSettled(
+        sinceMs.toLong(),
+        changeMs.toLong().coerceIn(0L, 5_000L),
+        quietMs.toLong().coerceIn(0L, 2_000L),
+        maxMs.toLong().coerceIn(0L, 5_000L))
+    ActionResult.ok("Settled.")
+  }
+
+  // --- Calls --------------------------------------------------------------------
+
+  override fun isInCall(promise: Promise) = guard(promise) {
+    promise.resolve(CallController.isInCall(reactApplicationContext))
+  }
+
+  override fun muteCallForCommand(promise: Promise) = guard(promise) {
+    promise.resolve(CallController.muteForCommand(reactApplicationContext))
+  }
+
+  override fun restoreCallMic(promise: Promise) = guard(promise) {
+    promise.resolve(CallController.restore(reactApplicationContext))
+  }
+
+  override fun callAction(name: String, promise: Promise) = action(promise) {
+    CallController.perform(reactApplicationContext, name)
+  }
+
+  override fun overlayShowCallControls(
+      title: String,
+      end: String,
+      mute: String,
+      speaker: String,
+      close: String,
+      promise: Promise,
+  ) = guard(promise) {
+    onMain { overlay.showCallControls(title, end, mute, speaker, close) }
+    promise.resolve(true)
+  }
+
+  override fun startAudioStream(session: Double, inCall: Boolean, promise: Promise) =
+      guard(promise) {
+        if (!AwaazPermissions.hasMicrophonePermission(reactApplicationContext)) {
+          promise.reject(ERR_NO_PERMISSION, "Awaaz needs microphone permission to listen.")
+          return@guard
+        }
+        pcm.start(session.toInt(), inCall)
+        promise.resolve(true)
+      }
+
+  override fun stopAudioStream(session: Double, promise: Promise) = guard(promise) {
+    pcm.stop(session.toInt())
+    promise.resolve(true)
   }
 
   override fun waitForUiChange(timeoutMs: Double, promise: Promise) = action(promise) {
@@ -265,27 +345,30 @@ class AwaazNativeModule(reactContext: ReactApplicationContext) : NativeAwaazSpec
   }
 
   override fun overlayUpdate(state: ReadableMap?, promise: Promise) = guard(promise) {
-    val status = state?.takeIf { it.hasKey("status") }?.getString("status")
-    val transcript = state?.takeIf { it.hasKey("transcript") }?.getString("transcript")
-    val plan =
-        state?.takeIf { it.hasKey("plan") }?.getArray("plan")?.let { array ->
-          (0 until array.size()).mapNotNull { index ->
-            val item = array.getMap(index) ?: return@mapNotNull null
-            OverlayController.PlanItem(
-                text = item.getString("text").orEmpty(),
-                state = item.getString("state") ?: "pending",
-            )
-          }
-        }
-    onMain { overlay.update(status, transcript, plan) }
+    fun text(key: String) = state?.takeIf { it.hasKey(key) }?.getString(key)
+    val newState = text("state")
+    val announcement = text("announcement")
+    val stopLabel = text("stopLabel")
+    onMain { overlay.update(newState, announcement, stopLabel) }
     promise.resolve(true)
   }
 
-  override fun overlayShowConfirmation(title: String, body: String, promise: Promise) =
+  override fun overlayShowConfirmation(
+      title: String,
+      body: String,
+      confirmLabel: String,
+      cancelLabel: String,
+      promise: Promise,
+  ) =
       guard(promise) {
-        onMain { overlay.showConfirmation(title, body) }
+        onMain { overlay.showConfirmation(title, body, confirmLabel, cancelLabel) }
         promise.resolve(true)
       }
+
+  override fun overlayHideConfirmation(promise: Promise) = guard(promise) {
+    onMain { overlay.hideCard() }
+    promise.resolve(true)
+  }
 
   override fun overlayHide(promise: Promise) = guard(promise) {
     onMain { overlay.hide() }
@@ -294,7 +377,14 @@ class AwaazNativeModule(reactContext: ReactApplicationContext) : NativeAwaazSpec
 
   // --- Voice --------------------------------------------------------------------
 
-  override fun startListening(locale: String, preferOffline: Boolean, promise: Promise) =
+  override fun startListening(
+      locale: String,
+      preferOffline: Boolean,
+      session: Double,
+      inCall: Boolean,
+      detectLanguage: Boolean,
+      promise: Promise,
+  ) =
       guard(promise) {
         if (!AwaazPermissions.hasMicrophonePermission(reactApplicationContext)) {
           promise.reject(
@@ -303,18 +393,38 @@ class AwaazNativeModule(reactContext: ReactApplicationContext) : NativeAwaazSpec
           return@guard
         }
         // SpeechRecognizer insists on the main thread, for both creation and control.
-        onMain { stt.start(locale, preferOffline) }
+        onMain { stt.start(locale, preferOffline, session.toInt(), inCall, detectLanguage) }
         promise.resolve(true)
       }
 
-  override fun stopListening(promise: Promise) = guard(promise) {
-    onMain { stt.stop() }
+  override fun voiceLanguages(promise: Promise) = guard(promise) {
+    onMain {
+      stt.languages { offline, online ->
+        promise.resolve(
+            Arguments.makeNativeMap(
+                mapOf(
+                    "heardOffline" to offline,
+                    "heardOnline" to online,
+                    "spoken" to tts.spokenLanguages())))
+      }
+    }
+  }
+
+  override fun stopListening(session: Double, promise: Promise) = guard(promise) {
+    // Cancel rather than stop: a session still owed a result would make the next one BUSY.
+    onMain { stt.cancel(session.toInt()) }
     promise.resolve(true)
   }
 
   override fun speak(text: String, locale: String, promise: Promise) = guard(promise) {
-    tts.speak(text, locale)
-    promise.resolve(true)
+    // Resolves when the sentence ends, so callers know when they may listen.
+    tts.speak(text, locale) { promise.resolve(true) }
+  }
+
+  override fun checkVoice(locale: String, promise: Promise) {
+    scope.launch {
+      promise.resolve(Arguments.makeNativeMap(mapOf("tts" to tts.supports(locale))))
+    }
   }
 
   override fun stopSpeaking(promise: Promise) = guard(promise) {
@@ -365,9 +475,8 @@ class AwaazNativeModule(reactContext: ReactApplicationContext) : NativeAwaazSpec
   }
 
   override fun stopAgentTask(promise: Promise) = guard(promise) {
-    AwaazEventBus.emit(AwaazEventBus.EVENT_STOP_REQUESTED, mapOf("source" to "api"))
-    AwaazAgentHeadlessService.stop(reactApplicationContext)
-    AwaazForegroundService.stop(reactApplicationContext)
+    // The run ends itself on this, and stops its own services once it has said so.
+    RunLauncher.stop(reactApplicationContext, "api")
     promise.resolve(true)
   }
 

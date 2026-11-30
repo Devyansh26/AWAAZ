@@ -266,3 +266,227 @@ makes the log a feature, not a debugging aid.
 
 Deprecated upstream but still exported in 0.88 and sufficient for "Copy as text". Adding
 `@react-native-clipboard/clipboard` would mean another native dependency for one call.
+
+## Reliability, scenarios and accessibility
+
+### New tool: `system_control`
+
+Torch, volume and Quick Settings cannot be reached with the earlier tools: no app screen
+exposes them, and a swipe from the top edge needs coordinates the model is not given. One
+enum-argument tool covers them, containing only reversible controls, so nothing in it needs
+staging. Torch and volume read their state back. Wi-Fi only opens its settings screen, because
+Android 10+ forbids apps from switching it.
+
+### `takeScreenshot` is a bridge method, not a tool
+
+`request_screenshot` already existed and claimed to attach a picture. It now does. It refuses
+when the screen has a password field.
+
+### Success is checked, not claimed
+
+Each sub-goal has a `kind` with a code-side criterion. Three unproven claims fail the sub-goal.
+Any sensitive sub-goal needs something staged before it may be called done: otherwise a model
+can report "sent" having prepared nothing.
+
+### Supersedes: "The confirmation re-finds its button"
+
+Matching a label on whatever was in front could tap Send in another chat. The commit now also
+requires the app, half of the staged labels, the exact field contents, any price named in the
+description, and a unique control. An ambiguous match commits nothing.
+
+### Submit only in search fields
+
+The IME action is Send in many chat apps, so it was a way past staging. Unknown fields are
+refused; the model can always tap a button instead, where the policy sees it.
+
+### Phone apps: every row is a commit
+
+Dialers call from list rows, so everything but navigation is staged there. Contacts is the
+recommended route because it has a separate Call button.
+
+### Starting from a blocked app
+
+A run typed on Home starts with Awaaz in front, and Awaaz is on its own blocklist. The loop
+presses Home once per sub-goal rather than exempting itself. Its screen is never sent to the
+model. Read-only sub-goals do not leave; they refuse.
+
+### Permission prompts are backed out of
+
+Never granted, and never answered "Don't allow" either, since two denials are permanent.
+
+### Supersedes: "Both token caps are sent" and "Auth style"
+
+Many deployments reject the pair. `max_completion_tokens` is sent, and `max_tokens`,
+`temperature` and `parallel_tool_calls` adapt on a 400 that names them. `api-key` is tried
+before `Bearer`.
+
+### Voice yes is strict
+
+A refusal word anywhere means no; a yes must be nothing but yes-words. "Confirm" is excluded
+because it is the button's label and TalkBack may read it into the microphone.
+
+### Spoken stop is a chain of short sessions
+
+Android has no continuous recogniser. It is suspended while Awaaz speaks, so it cannot hear
+itself, and is off for typed runs. It can be turned off because it may pause media.
+
+### Volume presses are consumed whole
+
+Consuming only the release left the system believing the key was held. The gesture window is
+now the gap between presses, so a slow triple press still stops.
+
+### Reply language falls back to Hindi
+
+When no voice exists for the language, the model is told to reply in Hindi: Punjabi text in a
+Hindi voice is noise. Fixed sentences exist in English, Hindi, Hinglish and Punjabi; other
+languages hear the fixed ones in Hindi.
+
+### Cloud STT and Bluetooth mic hidden
+
+Neither is implemented, so Settings no longer offers them.
+
+### Tools on reasoning deployments
+
+`gpt-6-luna` passed chat and vision but returned 400 for tools. Some reasoning models refuse
+function tools on `/chat/completions` unless `reasoning_effort` is `none`. The client sets that
+only after such a refusal, and moves tool requests to `/responses` (with `store: false`) if it is
+refused again. What a deployment refuses is remembered for the life of the process.
+
+A 400 that merely mentions a tool no longer claims the model cannot call tools. Azure's own
+reason is shown in Settings only; logs carry just its code and field, because the text can echo
+request content.
+
+## Calls, loops, bubble, confirmation, streaming speech, Docker
+
+### Why voice failed during calls, and what replaces it
+
+Android lets an accessibility service record during a call. `SpeechRecognizer` records in the
+recogniser's process, which is not one, so it received silence. Awaaz now records and hands the
+audio over (`EXTRA_AUDIO_SOURCE`, Android 13+, or Vexyl). Each source is listened to for 400 ms
+and rejected if every sample is exactly zero, because a silenced client reads successfully.
+
+### Mute before capture, never the other way round
+
+If the call cannot be muted nothing is recorded and the buttons appear. Muting may silence our
+own capture too on some hardware; the probe runs after muting, so that shows up as case B. An
+unmuted attempt is deliberately not made: the other person hearing the command was the bug.
+
+### In-call commands skip the planner and confirmation
+
+"Cut the call" is not on the irreversible list, and a user on a call cannot answer a
+confirmation. Only whole phrases match, so a sentence that mentions cutting the call does
+nothing. Ending uses the call screen's button, then the headset-hook action, which is sent only
+while a call is active: during ringing it would answer.
+
+### Two things may expand the bubble
+
+Issue 3 allowed only the confirmation; Issue 1 asked for in-call buttons. Both are kept, and
+nothing else.
+
+### The one-pixel anchor
+
+The bubble is an accessibility overlay. Android 15+ accepts only a visible *application* overlay
+as grounds for starting a foreground service from the background, so an invisible one-pixel one
+is shown with it. The bubble is made untouchable while a gesture is injected.
+
+### Supersedes: "Voice yes is strict"
+
+"Confirm" and pairs such as "kar do" now count. TalkBack could read the Confirm button aloud, so
+while a screen reader is on "confirm" alone does not. The causes of the missed answers: that
+exclusion, partials ignored, events without session ids (a cancelled session's late error ended
+the next one), and the microphone closing for good after three failures while the card stayed
+up. Silence and faults now reopen it for 45 s from the end of the question; a second unclear
+answer ends with nothing committed.
+
+### Loops
+
+Guarded in code because the model cannot see them. Screens are compared with digits removed. A
+submitted query is never retyped. Escalation: tell, tell, scroll, back, relaunch, give up.
+Sensitive sub-goals are never backed out of or relaunched, since that could lose a draft.
+Getting stuck does not trigger a replan.
+
+### Fewer model calls
+
+The planned app is opened without asking, results are picked and playback recognised in code,
+and one replan is allowed instead of two. Opening and picking still pass SafetyPolicy.
+
+### Supersedes: "Spoken stop is a chain of short sessions"
+
+It now keeps listening while Awaaz speaks. A stop at the end of the transcript counts then,
+unless Awaaz's own sentence contains a stop word. It is off during calls, where it would hold
+the user on mute.
+
+### Vexyl is an adapter with no protocol
+
+No documentation was provided, so none was assumed. `configured: false` makes the engine report
+itself unavailable and Android is used. Audio comes from Kotlin as events; the socket is in
+TypeScript, so the protocol can be filled in without a native rebuild. Connection errors are not
+logged because they can contain the URL, and the URL may carry the key.
+
+### Docker mounts a list of paths
+
+Sources are mounted read-only, path by path, and copied inside. `.env` is absent rather than
+ignored. The image build context is only `docker/`, so no source or secret can enter a layer.
+
+## Language
+
+### No setting; every run starts over
+
+A setting is wrong for anyone who speaks more than one language, and someone who cannot read the
+screen cannot fix it. `runLanguage` lives for one run. Before the user has spoken there are no
+words to go by, so the phone's own language is used for that and nothing else.
+
+### How the language is found
+
+| Option | Verdict |
+| --- | --- |
+| VEXYL-STT | Cannot detect: the language is an input, `lang` in the result echoes it, an unknown one becomes Malayalam. No English. Good at Indian languages once told which |
+| Azure transcription | Not used. Its v1 endpoint could not be confirmed in Azure's reference, and OpenAI lists that API and its models for shutdown on 26 February 2027 |
+| Android, told one locale | Used. `hi-IN` copes with Hinglish and Indian English. Empty or unsure (below 0.4): asked again once, in the detected locale or `en-IN`. The surer answer wins |
+| Android 14+ language detection | Requested as a hint. Optional for recognisers, may do nothing. Mid-sentence switching is not requested: without that model it fails the session |
+| The words themselves | First guess, from script and common words |
+| The planner | Decides. A Hindi recogniser writes spoken English in Devanagari, which only meaning can undo |
+
+Cost: the retry asks the user to speak again. Replaying the audio into a second recogniser would
+avoid that, but whether recognisers accept supplied audio is still unproven on the device.
+
+### Act in English is enforced, not requested
+
+The planner's output is checked; a wrong script or an altered message is sent back once with the
+reason, then transliterated. At the keyboard, `typing.ts` replaces non-Latin search text with the
+planned query whatever the model typed. Titles are the planner's job: transliteration would make
+"despasito" of डेस्पासिटो, and is only the last resort.
+
+### Messages are verbatim
+
+`messageBody` must consist of words the user said, unless they asked for a translation. If the
+model then types something else in a message field, the body is typed instead.
+
+### The confirmation is built from the screen
+
+For messages and calls it names the saved contact that is open and quotes the field, rather than
+repeating the model's account. If the named contact is not on screen, no recipient is claimed and
+the model's description, which is about that screen, is used.
+
+### A held-back tap reads out the user's own sentence
+
+Goals are English now, so the sub-goal can no longer be read to the user.
+
+### Voice per sentence
+
+Chosen from the script of each sentence, since a Tamil run mixes the model's Tamil with Awaaz's
+own English. Languages without a table get English (southern and eastern) or Hindi sentences.
+
+### Supersedes: "Vexyl is an adapter with no protocol"
+
+The protocol now follows the owner's LiveKit plugin, checked against the server. Awaaz connects
+to the server directly. LiveKit is not involved: the plugin runs inside a LiveKit Agents worker on
+a server and receives audio from a room, while the phone already has the audio. Going through a
+room would add a LiveKit server, a native SDK and a hop, and WebRTC would take the microphone
+during calls, where Awaaz must record for itself.
+
+`final` is treated as part of the sentence, not its end: the server ends a segment after 0.6 s,
+and people pause longer than that. Awaaz's own gate (0.8 s) ends the utterance. The server's
+timing counts frames as 100 ms each, so frames are cut to exactly that.
+
+The address must be `wss://`, or `ws://` to the phone itself or a private network.

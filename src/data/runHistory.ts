@@ -1,4 +1,5 @@
 import type { HistoryEntry, RunOutcome, SubGoalProgress } from '../agent/types';
+import type { Timings } from '../agent/timings';
 import type { RunSource } from '../native/types';
 import { readJson, writeJson } from './storage';
 
@@ -23,6 +24,16 @@ export interface RunRecord {
   readonly steps: number;
   readonly startedAt: number;
   readonly endedAt: number;
+  /** The language the run was answered in. */
+  readonly language?: string;
+  readonly timings?: Timings;
+  /** What was heard and how it was understood. Shown in Logs; never leaves the device. */
+  readonly voice?: readonly VoiceLogEntry[];
+}
+
+export interface VoiceLogEntry {
+  readonly heard: string;
+  readonly meaning: string;
 }
 
 /** Every stored run, newest first. */
@@ -68,6 +79,7 @@ export function formatRunAsText(run: RunRecord): string {
     `Task (${run.source}): ${run.task}`,
     `Outcome: ${run.outcome} after ${run.steps} steps in ${duration}s`,
     `Result: ${run.message}`,
+    ...(run.language ? [`Language: ${run.language}`] : []),
     '',
     'PLAN',
     ...run.plan.map(
@@ -84,6 +96,24 @@ export function formatRunAsText(run: RunRecord): string {
       '',
       'FACTS',
       ...facts.map(([key, value]) => `  ${key}: ${value}`),
+    );
+  }
+
+  if (run.voice?.length) {
+    lines.push(
+      '',
+      'HEARD',
+      ...run.voice.map(entry => `  "${entry.heard}" -> ${entry.meaning}`),
+    );
+  }
+  if (run.timings) {
+    lines.push(
+      '',
+      'TIMINGS',
+      ...Object.entries(run.timings).map(
+        ([stage, value]) =>
+          `  ${stage}: ${value}${stage === 'modelCalls' ? '' : ' ms'}`,
+      ),
     );
   }
 

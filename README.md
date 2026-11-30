@@ -14,10 +14,9 @@ into a plan, then carries the plan out across your apps by reading the screen, c
 action, performing it and verifying the result. Irreversible steps (sending, booking,
 paying) are prepared but held: they all commit together behind a single confirmation tap.
 
-> **Status: Milestone 2 of 8.** Awaaz can see: the accessibility service is wired up, the
-> UI tree reader turns any app's screen into a compact snapshot, and the Debug screen shows
-> exactly what the agent would see. Acting on it is Milestone 3; the planner and LLM client
-> Milestone 4; voice Milestone 6. See [Milestones](#milestones) for what works today.
+> **Status.** The full path is built: trigger, speech, planning, acting, one confirmation by
+> voice or tap, spoken result. It is covered by Jest and JUnit against a fake phone; the
+> scenarios still need checking on a physical device. See [Milestones](#milestones).
 
 ---
 
@@ -33,7 +32,7 @@ bridge.
 │  src/ui/            Onboarding · Home · Settings · Logs · Debug  (React)     │
 │  src/agent/         AgentLoop · Planner · PromptBuilder · Scratchpad         │
 │                     SafetyPolicy · ToolDefinitions · LlmClient               │
-│  src/stt/           SttEngine (Android | Cloud)                              │
+│  src/stt/           SttEngine (Android) · StopListener                       │
 │  src/data/          settings · run history (MMKV)                            │
 │                                                                              │
 │                 ┌──────────────────────────────────────────┐                 │
@@ -145,7 +144,7 @@ npm run android                # build, install, launch on the connected device
 Or build the APK directly:
 
 ```bash
-cd android && ./gradlew assembleDebug
+cd android && sh gradlew assembleDebug
 # → android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -170,8 +169,48 @@ npm run typecheck     # tsc --noEmit, strict
 npm run lint          # eslint, --max-warnings=0
 npm test              # jest
 npm run check         # all three
-cd android && ./gradlew test   # JUnit, pure Kotlin logic
+cd android && sh gradlew test  # JUnit, pure Kotlin logic
 ```
+
+## Run with Docker
+
+A phone app cannot run inside Docker. These containers check the project and build the APK;
+trying it needs an Android phone. **No secret is needed**: keys are entered in the app's Settings
+and kept in the phone's Keystore. `.env` and the rest of the repository outside a fixed list are
+not mounted into any container, and no source enters an image.
+
+```bash
+docker compose run --rm check             # typecheck, lint, all tests
+docker compose run --rm android-build     # builds dist/awaaz-debug.apk (arm64-v8a)
+adb install -r dist/awaaz-debug.apk
+
+AWAAZ_ABIS=all docker compose run --rm android-build      # every ABI; much slower
+
+docker compose --profile metro up metro   # optional: serves live JavaScript
+adb reverse tcp:8081 tcp:8081             # on the computer the phone is plugged into
+```
+
+The APK contains its JavaScript, so `metro` is not needed to run it. `METRO_PORT` changes the
+port if 8081 is taken.
+
+| | Measured (arm64-v8a, x86-64 laptop) |
+| --- | --- |
+| `check` | 1 min 20 s |
+| Android image, first time | 7 min 30 s, 4.7 GB |
+| First APK | 11 min 30 s |
+| Disk in total | allow 8-10 GB |
+
+Later runs reuse the `npm-cache` and `gradle-cache` volumes. `docker compose down -v` removes
+them. `dist/` is created by Docker, so it may belong to root; set `HOST_UID` and `HOST_GID` if
+yours are not 1000.
+
+| Without a phone you can verify | Only with a phone |
+| --- | --- |
+| It builds from a clean checkout | Anything seen, heard or tapped |
+| Planning, acting, staging and confirmation logic, against a fake phone | Real apps, real models |
+| Voice answers and loop guards, from scripted transcripts | Microphone, speech, calls |
+| The streaming engine, against a mock server | The trigger, bubble and TalkBack |
+| Colour contrast | How it looks |
 
 ### First launch
 
@@ -237,6 +276,24 @@ setting that moves it off the device entirely.
 
 ---
 
+## Languages
+
+There is no language to choose. Speak Hindi, Hinglish, English, Punjabi or another Indian
+language; Awaaz works out which on every run, searches and operates apps in English, and answers
+in the language you used. Messages you dictate keep your words.
+
+Speech is recognised by Android, or by a self-hosted
+[VEXYL-STT](https://github.com/vexyl-ai/vexyl-stt) server chosen in Settings:
+
+```bash
+adb reverse tcp:8091 tcp:8091     # server on the computer the phone is plugged into
+```
+
+Then set the server to `ws://127.0.0.1:8091`, or your computer's address on the same Wi-Fi. If it
+cannot be reached Android is used.
+
+---
+
 ## Package visibility
 
 Awaaz has to turn "WhatsApp" or "Uber" into a launchable package, which on Android 11+
@@ -251,14 +308,14 @@ Play-restricted permission that would be rejected as over-broad.
 
 | # | Scope | State |
 | --- | --- | --- |
-| 1 | RN scaffold, manifest, permissions onboarding, `AwaazNative` skeleton, accessibility service, **background-loop spike** | **done** |
-| 2 | `UiTreeReader` / `ScreenSnapshot`, Debug screen JSON dump | **done** |
-| 3 | `ActionExecutor` (all actions) + manual action runner | next |
-| 4 | `AzureLlmClient`, Planner, Scratchpad, PromptBuilder, AgentLoop, SafetyPolicy, staged confirmation | |
-| 5 | Native overlay, foreground service, headless agent service, Quick Settings tile | |
-| 6 | STT engines, TTS, full voice pipeline (Hindi / Hinglish / English) | |
-| 7 | Double Volume-Down trigger, Bluetooth mic routing | |
-| 8 | Settings, run history, vision fallback, flagship scenario hardening, docs | |
+| 1 | Scaffold, permissions, bridge, accessibility service, background spike | done |
+| 2 | `UiTreeReader`, `ScreenSnapshot`, Debug screen | done |
+| 3 | `ActionExecutor`, system controls | done |
+| 4 | Azure client, Planner, AgentLoop, SafetyPolicy, staged confirmation, done-criteria | done |
+| 5 | Overlay, foreground service, headless task, Quick Settings tile | done |
+| 6 | Android STT, TTS, voice confirmation, spoken stop | done; VEXYL-STT streaming engine, untested against a live server |
+| 7 | Double Volume-Down trigger | done; Bluetooth mic not built |
+| 8 | Settings, history, vision fallback, scenarios | done in code; device hardening outstanding |
 
 ---
 
@@ -268,6 +325,7 @@ Play-restricted permission that would be rejected as over-broad.
 - [SECURITY.md](SECURITY.md) — accessibility-service risk, key storage, the safeguards
 - `DEMO.md` — the two-minute flagship demo script (written in Milestone 8, when there is a demo to script)
 - [PITCH.md](PITCH.md) — the submission text, how it works, honest limitations
+- [AUDIT.md](AUDIT.md) — the findings the reliability work started from
 - [DECISIONS.md](DECISIONS.md) — every ambiguous call and why it went that way
 
 ## Privacy

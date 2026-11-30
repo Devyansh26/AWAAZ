@@ -84,7 +84,6 @@ const styles = StyleSheet.create({
     ...typography.body,
     color: colors.textMuted,
     textAlign: 'center',
-    lineHeight: 20,
   },
   row: { flexDirection: 'row', gap: spacing.sm },
   flex: { flex: 1 },
