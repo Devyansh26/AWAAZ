@@ -17,7 +17,9 @@ import { messagesFor } from '../../agent/messages';
 import { applyTriggerSettings } from '../../agent/triggerListener';
 import {
   AZURE_API_KEY_SECRET,
+  PROXY_TOKEN_SECRET,
   requiresApiKey,
+  usesProxy,
   VEXYL_API_KEY_SECRET,
   type RunMode,
   type SttEngineKind,
@@ -31,45 +33,25 @@ import { Card } from '../components/Card';
 import { colors, radius, spacing, touchTarget, typography } from '../theme';
 
 /**
- * Everything the user can change.
+ * Everything the user can change — which deliberately excludes where the model lives.
  *
- * The API key is the one field that never touches this store: it goes straight into the
- * Android Keystore through `setSecret`, and comes back only as "saved" or "not set" — the
- * screen never displays it again, because a key visible on screen is a key over someone's
- * shoulder.
+ * The Awaaz server URL is compiled in ([AWAAZ_SERVER_URL]) and shown here read-only: a
+ * person holding this app should not have to know what an endpoint is, and there is no
+ * Azure key on the phone for them to manage. The server's own token is the one credential
+ * they may need, so it is the one secret field left.
+ *
+ * Secrets never touch the settings store: they go straight into the Android Keystore
+ * through `setSecret`, and come back only as "saved" or "not set" — the screen never
+ * displays one again, because a key visible on screen is a key over someone's shoulder.
  */
 export function SettingsScreen(): React.JSX.Element {
   const settings = useSettingsStore(state => state.settings);
   const update = useSettingsStore(state => state.update);
+  const proxy = usesProxy(settings);
 
-  const [apiKeyDraft, setApiKeyDraft] = useState('');
-  const [hasKey, setHasKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [report, setReport] = useState<ConnectionReport | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-
-  useEffect(() => {
-    void AwaazNative.hasSecret(AZURE_API_KEY_SECRET).then(setHasKey);
-  }, []);
-
-  const saveKey = useCallback(async () => {
-    const key = apiKeyDraft.trim();
-    if (!key) {
-      return;
-    }
-    await AwaazNative.setSecret(AZURE_API_KEY_SECRET, key);
-    setApiKeyDraft('');
-    setHasKey(true);
-    setReport(null);
-    setProblem(null);
-    AccessibilityInfo.announceForAccessibility('Key saved');
-  }, [apiKeyDraft]);
-
-  const clearKey = useCallback(async () => {
-    await AwaazNative.deleteSecret(AZURE_API_KEY_SECRET);
-    setHasKey(false);
-    setReport(null);
-  }, []);
 
   /**
    * Reports reachability, tool calling and vision separately — a deployment that answers
@@ -81,11 +63,14 @@ export function SettingsScreen(): React.JSX.Element {
     setProblem(null);
     try {
       const key = await AwaazNative.getSecret(AZURE_API_KEY_SECRET);
-      const client = new AzureLlmClient(settings, key);
+      const token = await AwaazNative.getSecret(PROXY_TOKEN_SECRET).catch(
+        () => null,
+      );
       if (!key && requiresApiKey(settings)) {
         setProblem(messagesFor('hinglish').noKey);
         return;
       }
+      const client = new AzureLlmClient(settings, key, token);
       const result = await client.testConnection();
       setReport(result);
       AccessibilityInfo.announceForAccessibility(
@@ -103,74 +88,28 @@ export function SettingsScreen(): React.JSX.Element {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <Card
-        title="Model"
-        subtitle="Azure OpenAI, through its OpenAI-compatible v1 API."
+        title="Awaaz server"
+        subtitle="Awaaz talks to its own server, which holds the model credentials. This phone never does."
       >
-        <Field
-          label="Endpoint"
-          value={settings.azureBaseUrl}
-          onChange={azureBaseUrl => update({ azureBaseUrl })}
-          placeholder="https://<resource>.services.ai.azure.com/openai/v1"
-        />
-        <Field
-          label="Deployment name"
-          value={settings.deploymentName}
-          onChange={deploymentName => update({ deploymentName })}
-          placeholder="gpt-6-luna"
-        />
-        <Field
-          label="Proxy URL (optional)"
-          value={settings.proxyBaseUrl}
-          onChange={proxyBaseUrl => update({ proxyBaseUrl })}
-          placeholder="Leave empty to call Azure directly"
-        />
-        <Text style={styles.note}>
-          A proxy holds the key on a server instead of on this phone. When set,
-          no key is sent from the device.
-        </Text>
-      </Card>
-
-      <Card
-        title="API key"
-        subtitle={
-          hasKey
-            ? 'A key is saved in this phone’s Keystore. It is never shown again or written to logs.'
-            : 'Paste the key from your Azure resource. It goes straight into the Android Keystore.'
-        }
-      >
-        <TextInput
-          accessibilityLabel="Azure API key"
-          value={apiKeyDraft}
-          onChangeText={setApiKeyDraft}
-          placeholder={
-            hasKey ? 'Enter a new key to replace it' : 'Azure API key'
-          }
-          placeholderTextColor={colors.textFaint}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.input}
-        />
-        <View style={styles.row}>
-          <Button
-            label={hasKey ? 'Replace key' : 'Save key'}
-            disabled={apiKeyDraft.trim().length === 0}
-            onPress={() => {
-              void saveKey();
-            }}
-            style={styles.flex}
-          />
-          {hasKey ? (
-            <Button
-              label="Remove"
-              variant="secondary"
-              onPress={() => {
-                void clearKey();
-              }}
-              style={styles.flex}
-            />
-          ) : null}
-        </View>
+        {proxy ? (
+          <>
+            <Text style={styles.label}>Server</Text>
+            <Text selectable style={styles.readOnly}>
+              {settings.proxyBaseUrl}
+            </Text>
+            <SecretField label="Server token" secret={PROXY_TOKEN_SECRET} />
+            <Text style={styles.note}>
+              The token is only needed if the server asks for one — whoever gave
+              you this app will say. Nothing but the token ever leaves the
+              phone.
+            </Text>
+          </>
+        ) : (
+          <Text accessibilityLiveRegion="polite" style={styles.warn}>
+            This build has no server set, so Awaaz cannot reach a model. It
+            needs rebuilding with AWAAZ_SERVER_URL filled in.
+          </Text>
+        )}
         <Button
           label="Test connection"
           variant="secondary"
@@ -605,6 +544,18 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   numberInput: { minWidth: 90, textAlign: 'center' },
+  // A value to read and quote back, not to edit: bordered like an input so it is clearly
+  // the server's identity, but flat and muted so it does not invite typing.
+  readOnly: {
+    ...typography.body,
+    color: colors.textMuted,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.outline,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
   multiline: { minHeight: 140, textAlignVertical: 'top' },
   note: { ...typography.small, color: colors.textFaint },
   switch: { minHeight: 48, minWidth: 56 },

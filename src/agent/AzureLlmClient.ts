@@ -1,5 +1,5 @@
 import type { AgentSettings } from '../data/AgentConfig';
-import { effectiveBaseUrl, requiresApiKey } from '../data/AgentConfig';
+import { effectiveBaseUrl, requiresApiKey, usesProxy } from '../data/AgentConfig';
 import { logger, redact } from '../util/logger';
 import type {
   LlmClient,
@@ -196,6 +196,13 @@ export class AzureLlmClient implements LlmClient {
     private readonly settings: AgentSettings,
     /** Null when a proxy holds the credential instead. */
     private readonly apiKey: string | null,
+    /**
+     * Shared password for the `awaaz_server`, when it asks for one.
+     *
+     * Not an Azure credential and never sent to Azure: it only proves to your own proxy
+     * that this phone is allowed to spend your quota.
+     */
+    private readonly proxyToken: string | null = null,
   ) {}
 
   /** Attempts for a retryable failure, including the first try. */
@@ -269,9 +276,10 @@ export class AzureLlmClient implements LlmClient {
       return { ok: true, detail: success };
     } catch (error) {
       const { message, detail } = toLlmError(error);
+      const who = usesProxy(this.settings) ? 'The server' : 'Azure';
       return {
         ok: false,
-        detail: detail ? `${message} Azure says: ${detail}` : message,
+        detail: detail ? `${message} ${who} says: ${detail}` : message,
       };
     }
   }
@@ -452,6 +460,9 @@ export class AzureLlmClient implements LlmClient {
       } else {
         headers['api-key'] = this.apiKey;
       }
+    } else if (this.proxyToken) {
+      // The proxy strips this before forwarding; Azure never sees it.
+      headers['x-awaaz-token'] = this.proxyToken;
     }
 
     // One controller so the request honours both the user's Stop and our own timeout.
@@ -510,15 +521,20 @@ export class AzureLlmClient implements LlmClient {
     switch (response.status) {
       case 401:
       case 403:
+        // Which credential is wrong depends entirely on who answered.
         return new LlmError(
           'auth',
-          'Azure rejected the API key. Check it in Settings.',
+          usesProxy(this.settings)
+            ? 'The Awaaz server rejected this phone. Check the server token in Settings.'
+            : 'Azure rejected the API key. Check it in Settings.',
           response.status,
         );
       case 404:
         return new LlmError(
           'deploymentNotFound',
-          `No deployment named "${this.settings.deploymentName}" at that endpoint. Check the deployment name in Settings.`,
+          usesProxy(this.settings)
+            ? 'The Awaaz server has no model endpoint at that URL. Check the server URL in Settings.'
+            : `No deployment named "${this.settings.deploymentName}" at that endpoint. Check the deployment name in Settings.`,
           404,
         );
       case 400: {

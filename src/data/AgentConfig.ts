@@ -9,6 +9,25 @@
 /** Key the Azure API key is stored under in the Keystore. */
 export const AZURE_API_KEY_SECRET = 'azure.apiKey';
 
+/** Key the Awaaz server token is stored under in the Keystore. */
+export const PROXY_TOKEN_SECRET = 'proxy.token';
+
+/**
+ * The `awaaz_server` this build talks to. **The one line to change when it moves.**
+ *
+ * Compiled in rather than typed into Settings: a tester should install the APK and have it
+ * work, with no URL to paste and no Azure key anywhere on the phone. There is deliberately
+ * no screen that edits this — see `settingsStore.loadSettings`, which forces the stored
+ * value back to this constant on every launch so that changing it here always takes
+ * effect, and a URL saved by an older build can never shadow it.
+ *
+ * Use the public URL of your running `awaaz_server/` — a tunnel (`cloudflared tunnel
+ * --url http://localhost:8787`) or a LAN address. Either `https://host` or
+ * `https://host/v1` works. Leaving it empty falls back to calling Azure directly, which
+ * needs a key in the Keystore and has no UI to put one there: development only.
+ */
+export const AWAAZ_SERVER_URL = 'https://kq9k7kfn-8787.inc1.devtunnels.ms';
+
 /** Azure AI Foundry project endpoint, OpenAI-compatible v1 surface. */
 export const DEFAULT_AZURE_BASE_URL =
   'https://devyans-resource.services.ai.azure.com/openai/v1';
@@ -36,10 +55,11 @@ export interface AgentSettings {
   readonly azureBaseUrl: string;
   readonly deploymentName: string;
   /**
-   * When set, requests go here instead and carry no API key.
+   * The `awaaz_server` to call instead of Azure. When set, no API key leaves the phone.
    *
-   * This is the production-shaped deployment: the key lives on a server you control
-   * rather than on the phone. See SECURITY.md.
+   * Not user-editable and not persisted: `loadSettings` overwrites it with
+   * [AWAAZ_SERVER_URL] every launch. It stays a settings field rather than being read
+   * straight from the constant only so that tests can drive both paths.
    */
   readonly proxyBaseUrl: string;
   /** Deployments differ on which token cap they accept; both are sent configurably. */
@@ -97,7 +117,7 @@ export const DEFAULT_BLOCKED_PACKAGES: readonly string[] = [
 export const DEFAULT_SETTINGS: AgentSettings = {
   azureBaseUrl: DEFAULT_AZURE_BASE_URL,
   deploymentName: DEFAULT_DEPLOYMENT_NAME,
-  proxyBaseUrl: '',
+  proxyBaseUrl: AWAAZ_SERVER_URL,
   // Reasoning deployments spend this budget thinking before they call a tool.
   maxCompletionTokens: 4096,
   // Low but not zero: the planner needs a little freedom to phrase sub-goals, and a
@@ -128,7 +148,12 @@ export function effectiveBaseUrl(settings: AgentSettings): string {
   return (proxy || settings.azureBaseUrl).replace(/\/+$/, '');
 }
 
+/** True when requests go to an `awaaz_server` rather than straight to Azure. */
+export function usesProxy(settings: AgentSettings): boolean {
+  return settings.proxyBaseUrl.trim().length > 0;
+}
+
 /** True when the key should be sent — a proxy holds its own credential. */
 export function requiresApiKey(settings: AgentSettings): boolean {
-  return settings.proxyBaseUrl.trim().length === 0;
+  return !usesProxy(settings);
 }

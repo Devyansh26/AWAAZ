@@ -1,6 +1,7 @@
 import { AccessibilityInfo } from 'react-native';
 import {
   AZURE_API_KEY_SECRET,
+  PROXY_TOKEN_SECRET,
   requiresApiKey,
   VEXYL_API_KEY_SECRET,
   type AgentSettings,
@@ -822,13 +823,17 @@ async function buildClient(
   settings: ReturnType<typeof loadSettings>,
 ): Promise<AzureLlmClient> {
   if (!requiresApiKey(settings)) {
-    return new AzureLlmClient(settings, null);
+    // The server holds the Azure key; the token, if it wants one, only proves it is us.
+    const token = await AwaazNative.getSecret(PROXY_TOKEN_SECRET).catch(
+      () => null,
+    );
+    return new AzureLlmClient(settings, null, token);
   }
   const key = await AwaazNative.getSecret(AZURE_API_KEY_SECRET);
   if (!key) {
     throw new LlmError(
       'auth',
-      'No Azure API key yet. Open Awaaz → Settings and paste your key.',
+      'No model yet. Open Awaaz → Settings and add the Awaaz server URL, or an Azure API key.',
     );
   }
   return new AzureLlmClient(settings, key);

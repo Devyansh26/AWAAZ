@@ -33,6 +33,7 @@ export interface Messages {
   partlyDone: string;
   replanning: string;
   blockedApp: string;
+  /** No way to reach a model: neither an Awaaz server URL nor an Azure key. */
   noKey: string;
   /** The confirmation's subject. [body] is quoted exactly as it will be sent. */
   messageTo(who: string, body: string): string;
@@ -102,7 +103,7 @@ const en: Messages = {
   replanning: 'Trying another way.',
   blockedApp:
     'This app is on the blocked list for your safety. Please do this yourself.',
-  noKey: 'Please add the API key in Settings first.',
+  noKey: 'Please add the Awaaz server in Settings first.',
   errors: {
     auth: 'The API key is not working. Please check it in Settings.',
     network: 'There is no internet. Please check the connection.',
@@ -169,7 +170,7 @@ const hinglish: Messages = {
   partlyDone: 'Jitna ho saka kar diya, kuch kaam nahi hua.',
   replanning: 'Doosra tareeka try kar raha hoon.',
   blockedApp: 'Suraksha ke liye yeh app band hai. Yeh kaam khud kijiye.',
-  noKey: 'Pehle Settings mein API key daalein.',
+  noKey: 'Pehle Settings mein Awaaz server daalein.',
   errors: {
     auth: 'API key kaam nahi kar rahi. Settings mein dekhiye.',
     network: 'Internet nahi chal raha. Connection dekhiye.',
@@ -235,7 +236,7 @@ const hi: Messages = {
   partlyDone: 'जितना हो सका कर दिया, कुछ काम नहीं हुआ।',
   replanning: 'दूसरा तरीका आज़मा रहा हूँ।',
   blockedApp: 'सुरक्षा के लिए यह ऐप बंद है। यह काम खुद कीजिए।',
-  noKey: 'पहले Settings में API key डालें।',
+  noKey: 'पहले Settings में Awaaz server डालें।',
   errors: {
     auth: 'API key काम नहीं कर रही। Settings में देखिए।',
     network: 'इंटरनेट नहीं चल रहा। कनेक्शन देखिए।',
@@ -301,7 +302,7 @@ const pa: Messages = {
   partlyDone: 'ਜਿੰਨਾ ਹੋ ਸਕਿਆ ਕਰ ਦਿੱਤਾ, ਕੁਝ ਕੰਮ ਨਹੀਂ ਹੋਇਆ।',
   replanning: 'ਦੂਜਾ ਤਰੀਕਾ ਵਰਤ ਰਿਹਾ ਹਾਂ।',
   blockedApp: 'ਸੁਰੱਖਿਆ ਲਈ ਇਹ ਐਪ ਬੰਦ ਹੈ। ਇਹ ਕੰਮ ਆਪ ਕਰੋ।',
-  noKey: 'ਪਹਿਲਾਂ Settings ਵਿੱਚ API key ਪਾਓ।',
+  noKey: 'ਪਹਿਲਾਂ Settings ਵਿੱਚ Awaaz server ਪਾਓ।',
   errors: {
     auth: 'API key ਕੰਮ ਨਹੀਂ ਕਰ ਰਹੀ। Settings ਵੇਖੋ।',
     network: 'ਇੰਟਰਨੈੱਟ ਨਹੀਂ ਚੱਲ ਰਿਹਾ। ਕਨੈਕਸ਼ਨ ਵੇਖੋ।',

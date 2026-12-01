@@ -77,3 +77,4 @@ yarn-error.log
 
 # Docker build output
 /dist/
+/awaaz_server

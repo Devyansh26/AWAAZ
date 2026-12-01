@@ -8,4 +8,13 @@ module.exports = {
     // expression, which is the dangerous form.
     'no-void': ['error', { allowAsStatement: true }],
   },
+  overrides: [
+    {
+      // `awaaz_server/` is plain Node ESM, not React Native: it runs on the machine that
+      // holds the Azure key, so `Buffer` and `process` are real and `react-native` is not.
+      files: ['awaaz_server/**/*.js'],
+      env: { node: true, es2022: true, 'react-native/react-native': false },
+      parserOptions: { ecmaVersion: 2022, sourceType: 'module' },
+    },
+  ],
 };

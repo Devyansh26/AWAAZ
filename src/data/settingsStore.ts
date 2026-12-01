@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { AgentSettings } from './AgentConfig';
-import { DEFAULT_SETTINGS } from './AgentConfig';
+import { AWAAZ_SERVER_URL, DEFAULT_SETTINGS } from './AgentConfig';
 import { readJson, writeJson } from './storage';
 
 const KEY = 'settings:v1';
@@ -18,6 +18,10 @@ export function loadSettings(): AgentSettings {
   const merged = { ...DEFAULT_SETTINGS, ...stored };
   return {
     ...merged,
+    // The server URL is compiled in, so the constant always wins over whatever is on disk.
+    // Without this, moving the server would mean a stale tunnel URL saved by an earlier
+    // build kept being called, with no screen left that could correct it.
+    proxyBaseUrl: AWAAZ_SERVER_URL,
     // 150 was the old default, saved along with everything else. Prompts that size were a
     // large part of every step's delay.
     maxNodesPerSnapshot:

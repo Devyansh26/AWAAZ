@@ -4,6 +4,7 @@ import { messagesFor } from '../src/agent/messages';
 import {
   AZURE_API_KEY_SECRET,
   DEFAULT_SETTINGS,
+  usesProxy,
 } from '../src/data/AgentConfig';
 import { saveSettings } from '../src/data/settingsStore';
 import type { FakeNativeBridge } from './fakes/FakeNativeBridge';
@@ -105,16 +106,42 @@ const plan = (language: string, extra: object = {}): [string, object] => [
   },
 ];
 
-it('speaks a plain sentence when there is no key, and calls nothing', async () => {
-  await phone.deleteSecret(AZURE_API_KEY_SECRET);
-  const fetchMock = model(plan('hi'));
+/**
+ * Whether this build carries an Awaaz server, which decides what "no key" means.
+ *
+ * With one compiled in (the shipping configuration) the phone is *supposed* to hold no
+ * Azure key, so a missing key must not stop a run. With the constant emptied, the phone
+ * is calling Azure itself and a missing key is the whole problem. Both are real builds,
+ * so both are covered rather than one being assumed.
+ */
+const hasServer = usesProxy(DEFAULT_SETTINGS);
 
-  const run = await runPipeline({ source: 'text', task: 'kuch karo' });
+(hasServer ? it : it.skip)(
+  'runs with no API key on the phone, because the server holds it',
+  async () => {
+    await phone.deleteSecret(AZURE_API_KEY_SECRET);
+    const fetchMock = model(plan('hi'), ['finish', { summary: 'Ho gaya' }]);
 
-  expect(run.message).toBe(messagesFor('hi').noKey);
-  expect(spoken()).toEqual([messagesFor('hi').noKey]);
-  expect(fetchMock).not.toHaveBeenCalled();
-});
+    const run = await runPipeline({ source: 'text', task: 'kuch karo' });
+
+    expect(run.message).not.toBe(messagesFor('hi').noKey);
+    expect(fetchMock).toHaveBeenCalled();
+  },
+);
+
+(hasServer ? it.skip : it)(
+  'speaks a plain sentence when there is no key, and calls nothing',
+  async () => {
+    await phone.deleteSecret(AZURE_API_KEY_SECRET);
+    const fetchMock = model(plan('hi'));
+
+    const run = await runPipeline({ source: 'text', task: 'kuch karo' });
+
+    expect(run.message).toBe(messagesFor('hi').noKey);
+    expect(spoken()).toEqual([messagesFor('hi').noKey]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);
 
 it('asks for the phone to be unlocked', async () => {
   phone.status = { ...phone.status, deviceLocked: true };

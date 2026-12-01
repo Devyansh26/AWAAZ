@@ -20,16 +20,24 @@ cd android
 ./gradlew test                                                 # Kotlin JUnit
 ./gradlew test --tests "com.awaaz.app.input.DoublePressDetectorTest"
 
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb logcat -s Awaaz:V ReactNativeJS:V
 adb reverse tcp:8081 tcp:8081                # if the device cannot reach Metro
+adb shell uiautomator dump /sdcard/window_dump.xml   # what the tree really looks like
+
+cd awaaz_server && npm start                 # the model proxy; npm test for its 39 tests
 
 docker compose run --rm check                # checks in a clean container
-docker compose run --rm android-build        # dist/awaaz-debug.apk
+AWAAZ_ABIS=all docker compose run --rm android-build # dist/awaaz-debug.apk
+docker compose --profile metro up metro      # Metro only when asked for; it takes 8081
 ```
 
 - `npm run build:debug` calls `gradlew.bat`, so it only works on Windows. `android/gradlew` is committed without the executable bit; use `sh gradlew` if it won't run.
 - Gradle needs JDK 21, NDK 27.1.12297006, CMake 3.31.6, and the SDK path in `android/local.properties` (not committed). Node >= 22.11.
 - Real behaviour needs a physical device; the manual plan is in `TESTING.md`.
+- minSdk 26, compileSdk 37, targetSdk 36, Kotlin 2.2.0 (`android/build.gradle`).
+- Do not run the Docker commands yourself; they are here for humans. Verify with the local checks.
+- `README.md` has the full architecture tour and device setup, `TESTING.md` the manual scenarios, `DECISIONS.md` the design calls, `SECURITY.md` the threat model, `PITCH.md` the product framing. `AUDIT.md` is stale, and README's Kotlin tree still lists a Bluetooth mic that does not exist.
 
 ## Architecture
 
@@ -50,6 +58,10 @@ Success is checked in code: `doneCriteria.ts` tests each `goal_done` against the
 
 Everything Awaaz itself says comes from `messages.ts`. Never show or speak an error's own message; map it.
 
+`Scratchpad` is the only thing that crosses a sub-goal boundary: read a flight status in a browser, write it into WhatsApp. It is a capped flat string map, goes into every prompt, and the `remember` tool is the only way in.
+
+`screen.ts` holds the pure questions about a snapshot, shared by the loop, `SafetyPolicy` and `doneCriteria`. `identityOf`/`NodeIdentity` is what "the same control" means at commit time, so change it with the commit rules in mind.
+
 There is one microphone. In `runPipeline.ts`, anything that listens mid-run goes through `exclusively`, which pauses the stop listener. `speak` queues and resolves when speech ends; `stopSpeaking` drops the queue. Every listening session has an id and events from other sessions are ignored.
 
 During a call the system recogniser's process is silenced, so `AudioCapture.kt` records in ours (allowed for an accessibility service) and feeds it through a pipe or a WebSocket. `listenOnce` mutes the call first and restores it in `finally`; `CallController` also restores on service start, process start and a 30 s watchdog. Never open a microphone in a call without that mute.
@@ -67,6 +79,26 @@ Colours live only in `src/ui/theme.ts` (contrast enforced by `theme.test.ts`). T
 A tool spans `types.ts` (zod args and `AgentAction`), `ToolDefinitions.ts` (schema and `parseToolCall`), `AgentLoop.perform` or `handleTerminalAction`, and, if it touches the device, the bridge files below. The fixed tool vocabulary is part of the prompt-injection defence.
 
 Failure convention: device actions **resolve** with `success: false` so the model can react; model failures **throw** `LlmError`. `AgentLoop.run` and `runPipeline` never throw.
+
+### The model
+
+`AgentLoop` sees only the `LlmClient` interface; `AzureLlmClient` is the one implementation, speaking Azure AI Foundry's OpenAI-compatible `/openai/v1` surface with the *deployment* name as `model`. Defaults and every tunable live in `src/data/AgentConfig.ts` (persisted by `settingsStore`, secrets in the Keystore).
+
+**The model lives behind the proxy, and where it lives is not a setting.** `AWAAZ_SERVER_URL` in `AgentConfig.ts` is the single place the server URL exists; `loadSettings` forces `proxyBaseUrl` back to it on every launch, so a URL saved by an older build can never shadow it and there is no screen that edits it (`__tests__/settings.test.ts` pins this). `proxyBaseUrl` stays a settings field only so tests can drive both paths. The app then sends no Azure key, adding `x-awaaz-token` when one is in the Keystore — that token is the one model-related thing a user can type. `awaaz_server/` is the proxy: zero-dependency Node, key in its own `.env`, serving only `/v1/chat/completions` and `/v1/responses`. Settings has no Azure endpoint, deployment or API-key field at all; the direct-Azure code path still exists but is reachable only by emptying the constant.
+
+The proxy **must forward Azure's status, error body and `Retry-After` verbatim**, because `postAdapting` discovers what a deployment supports by reading Azure's own 400s and retrying without the rejected parameter. Anything that tidies those up makes the app give up on a working deployment.
+
+The server's hardening assumes **a tunnel, where every request arrives from `127.0.0.1`**: per-address rate limiting cannot work there, so there is a global cap too, and a wrong token is deliberately *not* a lockout (it would let anyone DoS the real testers). `AWAAZ_PROXY_TOKEN` is mandatory, `MAX_REQUESTS` is the hard ceiling on what a leaked URL can cost, and the budget is counted only after the token check so an unauthenticated caller cannot exhaust it. `usesProxy`/`requiresApiKey` in `AgentConfig.ts` are the two predicates that decide which credential, which error wording and which Settings fields apply.
+
+The screen is read as a text tree. `request_screenshot` is the vision fallback and the only path that sends pixels, so prefer fixing the snapshot over reaching for it.
+
+`RunMode` is `normal`, `dryRun` (plan and narrate, never touch another app) or `confirmEveryStep`. A new action must behave under all three.
+
+`timings.ts` (`Stopwatch`) records per-stage milliseconds with the run and shows them in Logs; `backgroundSpike.ts` + `spikeLog.ts` are the measurement behind the headless-task bet — liveness, smoothness and reach while another app owns the screen — driven from Home/Debug.
+
+### The React side
+
+The screens are the only place React state is real: `statusStore` (zustand) holds permission and service state, and `useStatusSync`, mounted once at the root, re-reads it when Awaaz returns to the foreground (the user has just been in system Settings) and when the accessibility service binds. Android has no single change signal for these. Run progress still arrives through MMKV, not this store.
 
 ### The bridge
 

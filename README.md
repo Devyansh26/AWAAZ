@@ -251,7 +251,34 @@ Awaaz calls **Azure OpenAI** (Azure AI Foundry) through its OpenAI-compatible `v
 POST {AZURE_BASE_URL}/chat/completions
 ```
 
-Defaults live in `src/data/AgentConfig.ts` and every one is editable in Settings:
+### Through your own server (the normal way)
+
+A key on a phone is a key you cannot hand to a tester. So the app's usual path is not
+Azure directly but [`awaaz_server/`](awaaz_server/README.md) — a dependency-free Node
+proxy that holds the key in its own `.env` and adds it to each request:
+
+```
+Awaaz on a phone  ──POST /v1/chat/completions──▶  awaaz_server  ──+ api-key──▶  Azure
+```
+
+```bash
+cd awaaz_server
+cp .env.example .env     # fill in AZURE_BASE_URL and AZURE_API_KEY
+npm start                # then expose it: cloudflared tunnel --url http://localhost:8787
+```
+
+That public URL is compiled into the app as `AWAAZ_SERVER_URL` in
+`src/data/AgentConfig.ts` — one line, then rebuild. A tester installs the APK and it
+works: there is no endpoint to paste, no key on the phone, and no model settings in the
+UI at all (Settings shows the server read-only). If the server sets `AWAAZ_PROXY_TOKEN`,
+that one value is typed in per phone under **Settings → Awaaz server → Server token**,
+so only the phones you give it to can spend your quota.
+
+### Or straight from the phone
+
+Leaving `AWAAZ_SERVER_URL` empty falls back to calling Azure from the device. There is no
+UI for it — the key has to be placed in the Keystore by other means — so this is a
+development path only. Defaults live in `src/data/AgentConfig.ts`:
 
 | Setting | Default |
 | --- | --- |
@@ -271,8 +298,8 @@ clearly if the deployment supports neither.
 
 The key is stored through `AwaazNative.setSecret` in the Android Keystore and is never
 written to logs — both loggers redact anything secret-shaped. A key on a device can still
-be extracted from a rooted phone; [SECURITY.md](SECURITY.md) explains the `proxyBaseUrl`
-setting that moves it off the device entirely.
+be extracted from a rooted phone, which is the reason the server above exists;
+[SECURITY.md](SECURITY.md) covers the threat model.
 
 ---
 

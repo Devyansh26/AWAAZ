@@ -12,7 +12,13 @@ import { DEFAULT_SETTINGS } from '../src/data/AgentConfig';
  * the agent's contract needs, and every failure becomes something a person could act on.
  */
 
-const settings = { ...DEFAULT_SETTINGS, requestTimeoutMs: 1_000 };
+// `proxyBaseUrl` is pinned empty rather than inherited: a build that ships with a default
+// Awaaz server URL must not quietly turn every test below into a proxy test.
+const settings = {
+  ...DEFAULT_SETTINGS,
+  proxyBaseUrl: '',
+  requestTimeoutMs: 1_000,
+};
 
 const toolCallBody = {
   choices: [
@@ -157,6 +163,64 @@ describe('request building', () => {
     expect(url).toBe('https://proxy.example.com/v1/chat/completions');
     expect(init.headers.Authorization).toBeUndefined();
     expect(init.headers['api-key']).toBeUndefined();
+  });
+
+  it('proves itself to its own proxy with the server token', async () => {
+    fetchMock.mockResolvedValue(response(toolCallBody));
+
+    await new AzureLlmClient(
+      { ...settings, proxyBaseUrl: 'https://proxy.example.com' },
+      null,
+      'shared-server-token',
+    ).complete(request);
+
+    const { headers } = fetchMock.mock.calls[0][1];
+    expect(headers['x-awaaz-token']).toBe('shared-server-token');
+    // Still not an Azure credential: the proxy adds that itself.
+    expect(headers['api-key']).toBeUndefined();
+    expect(headers.Authorization).toBeUndefined();
+  });
+
+  it('never sends the server token to Azure directly', async () => {
+    fetchMock.mockResolvedValue(response(toolCallBody));
+
+    await new AzureLlmClient(settings, 'secret-key', 'shared-server-token')
+      .complete(request);
+
+    const { headers } = fetchMock.mock.calls[0][1];
+    expect(headers['x-awaaz-token']).toBeUndefined();
+    expect(headers['api-key']).toBe('secret-key');
+  });
+
+  it('blames the server, not the key, when a proxy returns 401', async () => {
+    fetchMock.mockResolvedValue(
+      response({ error: { message: 'bad token' } }, { status: 401 }),
+    );
+
+    await expect(
+      new AzureLlmClient(
+        { ...settings, proxyBaseUrl: 'https://proxy.example.com' },
+        null,
+        'wrong',
+      ).complete(request),
+    ).rejects.toThrow(/Awaaz server rejected this phone/);
+  });
+
+  it('tries only one auth style against a proxy', async () => {
+    fetchMock.mockResolvedValue(
+      response({ error: { message: 'bad token' } }, { status: 401 }),
+    );
+
+    await new AzureLlmClient(
+      { ...settings, proxyBaseUrl: 'https://proxy.example.com' },
+      null,
+      'wrong',
+    )
+      .complete(request)
+      .catch(() => undefined);
+
+    // Retrying a second header style would only be guessing at Azure's shape.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

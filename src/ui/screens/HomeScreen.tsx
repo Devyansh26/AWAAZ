@@ -46,18 +46,23 @@ export function HomeScreen(): React.JSX.Element {
   const [runs, setRuns] = useState<RunRecord[]>(() => readRuns());
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [hasKey, setHasKey] = useState(true);
+  /** Whether a model is reachable at all — an Awaaz server, or a key for Azure. */
+  const [hasModel, setHasModel] = useState(true);
 
   const running = status?.pipelineRunning ?? false;
 
   const refreshStatus = useStatusStore(state => state.refresh);
   const m = messagesFor(deviceLanguage());
 
-  // On every return, not once: the key is usually added on another screen.
+  // On every return, not once: this is usually fixed on another screen.
   useFocusEffect(
     useCallback(() => {
+      if (!requiresApiKey(settings)) {
+        setHasModel(true);
+        return;
+      }
       AwaazNative.hasSecret(AZURE_API_KEY_SECRET)
-        .then(saved => setHasKey(saved || !requiresApiKey(settings)))
+        .then(setHasModel)
         .catch(() => undefined);
     }, [settings]),
   );
@@ -132,11 +137,11 @@ export function HomeScreen(): React.JSX.Element {
         </Card>
       ) : null}
 
-      {!hasKey ? (
+      {!hasModel ? (
         <Card style={styles.warnCard}>
           <Text style={styles.warn}>{m.noKey}</Text>
           <Button
-            label="Add API key"
+            label="Open Settings"
             onPress={() => navigation.navigate('Settings')}
           />
         </Card>
